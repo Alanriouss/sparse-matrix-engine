@@ -16,10 +16,8 @@ SAMPLE = [(0, 2, 5), (2, 0, 2), (2, 3, 7)]
 def sample():
     return CSRMatrix.from_coo(3, 4, SAMPLE)
 
-
 def csr_lists(A):
     return A.row_ptr.tolist(), A.col_idx.tolist(), A.values.tolist()
-
 
 def dense_reference(n_rows, n_cols, entries):
     """Dense tham chiếu: cộng dồn từng entry theo thứ tự input."""
@@ -146,7 +144,7 @@ def test_get_and_row_sum_return_python_floats():
 
 # ------------------------------------------------------------- input sai
 
-@pytest.mark.parametrize("shape", [(0, 3), (3, 0), (-1, 3), (1.5, 3), ("3", 3), (None, 3)])
+@pytest.mark.parametrize("shape", [(0, 3), (3, 0), (-1, 3), (1.5, 3), ("3", 3), (None, 3), (True, 3), (3, True)])
 def test_invalid_dimensions(shape):
     with pytest.raises(ValueError):
         CSRMatrix.from_coo(*shape, [])
@@ -154,10 +152,8 @@ def test_invalid_dimensions(shape):
 
 @pytest.mark.parametrize("entry", [(3, 0, 1), (-1, 0, 1), (0, 4, 1), (0, -1, 1)])
 def test_entry_outside_matrix(entry):
-    # Primer ghi IndexError, TV2 ghi ValueError: lỗi này bắt được bằng cả hai.
-    for error in (IndexError, ValueError):
-        with pytest.raises(error):
-            CSRMatrix.from_coo(3, 4, [entry])
+    with pytest.raises(IndexError):
+        CSRMatrix.from_coo(3, 4, [entry])
 
 
 @pytest.mark.parametrize("value", [NAN, INF, -INF])
@@ -185,13 +181,13 @@ def test_sum_overflow():
         CSRMatrix.from_coo(1, 1, [(0, 0, 1e308), (0, 0, 1e308)])
 
 
-@pytest.mark.parametrize("i, j", [(-1, 0), (3, 0), (0, -1), (0, 4), (0.5, 0)])
+@pytest.mark.parametrize("i, j", [(-1, 0), (3, 0), (0, -1), (0, 4), (0.5, 0), (True, 0), (0, True)])
 def test_get_invalid_index(i, j):
     with pytest.raises(IndexError):
         sample().get(i, j)
 
 
-@pytest.mark.parametrize("i", [-1, 3, 1.0])
+@pytest.mark.parametrize("i", [-1, 3, 1.0, True])
 def test_row_sum_invalid_index(i):
     with pytest.raises(IndexError):
         sample().row_sum(i)
@@ -248,3 +244,16 @@ def test_equality_and_repr():
 def test_to_dense_refuses_large_matrices():
     with pytest.raises(ValueError):
         CSRMatrix.from_coo(10_000, 10_000, [(0, 0, 1)]).to_dense()
+
+def test_bool_entries_are_rejected():
+    with pytest.raises(ValueError):
+        CSRMatrix.from_coo(3, 4, np.array([[True, False, True]]))
+
+
+def test_matrix_is_immutable():
+    A = sample()
+    for name in ("n_rows", "row_ptr", "values", "thuoc_tinh_la"):
+        with pytest.raises(AttributeError):
+            setattr(A, name, 1)
+    with pytest.raises(AttributeError):
+        del A.values

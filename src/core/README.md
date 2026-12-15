@@ -52,9 +52,8 @@ A.values         # [5. 2. 7.]
 
 | Tình huống | Lỗi |
 |---|---|
-| Kích thước < 1, entry sai dạng, value NaN/inf | `ValueError` |
-| Entry nằm ngoài ma trận | `COOIndexError` (vừa là `IndexError`, vừa là `ValueError`) |
-| `get` / `row_sum` với index sai | `IndexError` |
+| Kích thước < 1 (ma trận 0 chiều không hỗ trợ), kích thước là `bool`, entry sai dạng, value NaN/inf, tổng tràn | `ValueError` |
+| Entry nằm ngoài ma trận; `get` / `row_sum` với index sai (kể cả `bool`) | `IndexError` |
 
 ## Tích hợp
 

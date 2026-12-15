@@ -10,25 +10,34 @@ Ví dụ:
      [0, 0, 0, 0],   ->   col_idx = [2, 0, 3]
      [2, 0, 0, 7]]        values  = [5, 2, 7]
 """
-from bisect import bisect_left
-
 import numpy as np
-
 from ._validation import check_dimension, check_index
 from .conversion import coo_to_csr_arrays
 
 
 class CSRMatrix:
-    """Ma trận CSR bất biến: tạo xong thì không sửa được."""
+    """Ma trận CSR bất biến, khoá hai lớp:
+       1. ba mảng bị khoá ghi: A.values[0] = 0 báo lỗi;
+       2. thuộc tính bị khoá: A.values = ... báo lỗi.
+    """
+
+    __slots__ = ("n_rows", "n_cols", "row_ptr", "col_idx", "values")  # không thêm được thuộc tính lạ
 
     def __init__(self, n_rows, n_cols, row_ptr, col_idx, values):
         """Tạo từ ba mảng CSR có sẵn. Dữ liệu được copy, khoá ghi và kiểm tra."""
-        self.n_rows = check_dimension(n_rows, "n_rows")
-        self.n_cols = check_dimension(n_cols, "n_cols")
-        self.row_ptr = _frozen_array(row_ptr, np.int64, "row_ptr")
-        self.col_idx = _frozen_array(col_idx, np.int64, "col_idx")
-        self.values = _frozen_array(values, np.float64, "values")
+        init = object.__setattr__  # __setattr__ đã bị chặn, lần gán đầu phải đi đường này
+        init(self, "n_rows", check_dimension(n_rows, "n_rows"))
+        init(self, "n_cols", check_dimension(n_cols, "n_cols"))
+        init(self, "row_ptr", _frozen_array(row_ptr, np.int64, "row_ptr"))
+        init(self, "col_idx", _frozen_array(col_idx, np.int64, "col_idx"))
+        init(self, "values", _frozen_array(values, np.float64, "values"))
         self._check_invariants()
+
+    def __setattr__(self, name, value):
+        raise AttributeError("CSRMatrix is immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("CSRMatrix is immutable")
 
     @classmethod
     def from_coo(cls, n_rows, n_cols, entries):
@@ -51,23 +60,31 @@ class CSRMatrix:
     def get(self, i, j):
         """Phần tử A[i, j]; trả 0.0 nếu vị trí hợp lệ nhưng không được lưu.
 
-        Cột trong hàng i đã tăng dần nên tìm j bằng binary search:
-        O(log k_i), với k_i là số phần tử khác 0 của hàng i. bisect_left (thư
-        viện chuẩn, viết bằng C) tìm trong đoạn [start, end) mà không cắt mảng,
-        nên nhanh hơn cả np.searchsorted lẫn vòng lặp tự viết.
+        Cột trong hàng i đã tăng dần nên tìm j bằng binary search tự viết:
+        O(log k_i), với k_i là số phần tử khác 0 của hàng i.
         """
         i = check_index(i, self.n_rows, "row")
         j = check_index(j, self.n_cols, "column")
-        start, end = int(self.row_ptr[i]), int(self.row_ptr[i + 1])
-        k = bisect_left(self.col_idx, j, start, end)  # vị trí đầu tiên có cột >= j
-        if k < end and self.col_idx[k] == j:
-            return float(self.values[k])
+        lo, hi = int(self.row_ptr[i]), int(self.row_ptr[i + 1])
+        end = hi                          # cận phải của hàng i
+        while lo < hi:                    # đáp án luôn nằm trong [lo, hi]
+            mid = (lo + hi) // 2
+            if self.col_idx[mid] < j:
+                lo = mid + 1              # cột ở mid nhỏ hơn j: loại nửa trái
+            else:
+                hi = mid                  # cột ở mid >= j: mid có thể là đáp án
+        # lo = vị trí đầu tiên trong hàng có cột >= j (bằng end nếu không có)
+        if lo < end and self.col_idx[lo] == j:
+            return float(self.values[lo])
         return 0.0
 
     def row_sum(self, i):
-        """Tổng hàng i, chỉ duyệt các phần tử khác 0 của hàng đó: O(k_i)."""
+        """Tổng hàng i bằng cách duyệt các phần tử khác 0 của hàng đó: O(k_i)."""
         i = check_index(i, self.n_rows, "row")
-        return float(self.values[self.row_ptr[i]:self.row_ptr[i + 1]].sum())
+        total = 0.0
+        for k in range(self.row_ptr[i], self.row_ptr[i + 1]):
+            total += self.values[k]
+        return float(total)
 
     def to_dense(self, max_cells=4_000_000):
         """Ma trận Dense, CHỈ dùng để hiển thị hoặc đối chiếu ở quy mô nhỏ.
@@ -117,10 +134,10 @@ class CSRMatrix:
 
 def _frozen_array(data, dtype, name):
     """Copy data thành mảng 1 chiều kiểu dtype, rồi khoá ghi.
-
     Mảng index phải là số nguyên thật: ép [1.5] sang int64 sẽ âm thầm thành
     [1], nên ta báo lỗi thay vì để dữ liệu sai lọt qua.
     """
+    
     raw = np.asarray(data)
     if raw.ndim != 1:
         raise ValueError(f"{name} must be one-dimensional")
