@@ -11,6 +11,7 @@ Ví dụ:
      [2, 0, 0, 7]]        values  = [5, 2, 7]
 """
 import numpy as np
+
 from ._validation import check_dimension, check_index
 from .conversion import coo_to_csr_arrays
 
@@ -38,6 +39,11 @@ class CSRMatrix:
 
     def __delattr__(self, name):
         raise AttributeError("CSRMatrix is immutable")
+
+    def __reduce__(self):
+        """Cho copy.copy, copy.deepcopy và pickle hoạt động dù thuộc tính bị khoá:
+        dựng lại bằng constructor (cũng kiểm tra lại invariant)."""
+        return (CSRMatrix, (self.n_rows, self.n_cols, self.row_ptr, self.col_idx, self.values))
 
     @classmethod
     def from_coo(cls, n_rows, n_cols, entries):
@@ -134,10 +140,10 @@ class CSRMatrix:
 
 def _frozen_array(data, dtype, name):
     """Copy data thành mảng 1 chiều kiểu dtype, rồi khoá ghi.
+
     Mảng index phải là số nguyên thật: ép [1.5] sang int64 sẽ âm thầm thành
     [1], nên ta báo lỗi thay vì để dữ liệu sai lọt qua.
     """
-    
     raw = np.asarray(data)
     if raw.ndim != 1:
         raise ValueError(f"{name} must be one-dimensional")

@@ -46,14 +46,14 @@ A.values         # [5. 2. 7.]
 |---|---|
 | `csr.py` | `CSRMatrix`: kiểm tra invariant, `from_coo`, `get`, `row_sum`, `shape`, `nnz`, `to_dense` |
 | `conversion.py` | `coo_to_csr_arrays`: chuẩn hoá COO thành `row_ptr`, `col_idx`, `values` |
-| `_validation.py` | Kiểm tra kích thước, index; lớp lỗi `COOIndexError` |
+| `_validation.py` | Kiểm tra kích thước và index |
 
 ## Lỗi
 
 | Tình huống | Lỗi |
 |---|---|
-| Kích thước < 1 (ma trận 0 chiều không hỗ trợ), kích thước là `bool`, entry sai dạng, value NaN/inf, tổng tràn | `ValueError` |
-| Entry nằm ngoài ma trận; `get` / `row_sum` với index sai (kể cả `bool`) | `IndexError` |
+| Kích thước < 1 hoặc không phải số nguyên, entry sai dạng hoặc chứa `bool`, value NaN/inf, tổng bị tràn | `ValueError` |
+| Index sai (ngoài ma trận hoặc không phải số nguyên), ở `from_coo`, `get`, `row_sum` | `IndexError` |
 
 ## Tích hợp
 
