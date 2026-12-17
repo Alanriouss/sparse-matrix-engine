@@ -1,13 +1,13 @@
-# CSR Core - Week 1 (TV4: anhdaden)
+# CSR Core (TV4 & TV5)
 
-Lưu ma trận thưa dạng CSR và chuyển đổi COO → CSR.
-**Trạng thái:** hoàn chỉnh `CSRMatrix`, `from_coo`, `get`, `row_sum`. Chưa có `matvec`, `transpose` (TV5).
+Lưu ma trận thưa dạng CSR, chuyển đổi COO → CSR và thực hiện các phép toán lõi.
+**Trạng thái:** hoàn chỉnh `CSRMatrix`, `from_coo`, `get`, `row_sum`, `matvec`, `transpose`, `to_dense`.
 
-## Chạy
+## Chạy kiểm thử
 
 ```bash
-pip install -r requirements.txt     # numpy, pytest
-python -m pytest tests/test_csr_core.py -v
+pip install -r requirements.txt     # numpy, matplotlib, pytest
+python -m pytest tests/test_conversion.py tests/test_csr_matrix.py tests/test_operations.py tests/test_integration.py -v
 ```
 
 Chạy từ thư mục gốc repo. Yêu cầu Python 3.11+.
@@ -19,44 +19,53 @@ from src.core import CSRMatrix
 
 A = CSRMatrix.from_coo(3, 4, [(0, 2, 5), (2, 0, 2), (2, 3, 7)])
 
-A.get(2, 3)      # 7.0
-A.get(0, 0)      # 0.0  (vị trí hợp lệ nhưng không được lưu)
-A.row_sum(2)     # 9.0
-A.row_ptr        # [0 1 1 3]
-A.col_idx        # [2 0 3]
-A.values         # [5. 2. 7.]
+A.get(2, 3)                  # 7.0
+A.get(0, 0)                  # 0.0  (vị trí hợp lệ nhưng không được lưu)
+A.row_sum(2)                 # 9.0
+A.matvec([1, 2, 3, 4])       # array([15.,  0., 30.])  (dtype=float64, shape=(3,))
+AT = A.transpose()           # CSRMatrix(shape=(4, 3), nnz=3)
+AT.row_ptr                   # array([0, 1, 1, 2, 3])
+AT.col_idx                   # array([2, 0, 2])
+AT.values                    # array([2., 5., 7.])
+A.to_dense()                 # chỉ dùng để hiển thị/đối chiếu quy mô nhỏ
 ```
 
-`entries` có thể ở thứ tự bất kỳ. Entry trùng tọa độ được cộng lại, tổng bằng 0 thì bị bỏ.
+`entries` có thể ở thứ tự bất kỳ. Entry trùng tọa độ được cộng theo thứ tự input, tổng bằng 0 thì bị bỏ.
 
-## Ví dụ kiểm tra (ma trận mẫu)
+## Ví dụ kiểm tra (ma trận mẫu `3 × 4`)
 
 | Operation | Tham số | Kết quả |
 |---|---|---|
-| get | i=2, j=3 | 7 |
-| get | i=0, j=0 | 0 |
-| row_sum | i=0 | 5 |
-| row_sum | i=1 | 0 |
-| from_coo | entries trùng `(0,1,2), (0,1,3)` | `get(0, 1) = 5` |
-| from_coo | entries triệt tiêu `(0,0,2), (0,0,-2)` | không lưu, `nnz` giảm 1 |
+| `get` | `i=2, j=3` | `7.0` |
+| `get` | `i=0, j=0` | `0.0` |
+| `row_sum` | `i=0` / `i=1` | `5.0` / `0.0` |
+| `matvec` | `x=[1, 2, 3, 4]` | `[15.0, 0.0, 30.0]` (`float64`) |
+| `transpose` | — | `shape=(4, 3)`, `row_ptr=[0, 1, 1, 2, 3]`, `col_idx=[2, 0, 2]`, `values=[2.0, 5.0, 7.0]` |
+| `from_coo` | trùng `(0,1,2), (0,1,3)` | `get(0, 1) == 5.0` |
+| `from_coo` | triệt tiêu `(0,0,2), (0,0,-2)` | không lưu, `nnz` giảm 1 |
 
 ## Cấu trúc
 
 | File | Vai trò |
 |---|---|
-| `csr.py` | `CSRMatrix`: kiểm tra invariant, `from_coo`, `get`, `row_sum`, `shape`, `nnz`, `to_dense` |
-| `conversion.py` | `coo_to_csr_arrays`: chuẩn hoá COO thành `row_ptr`, `col_idx`, `values` |
-| `_validation.py` | Kiểm tra kích thước và index |
+| `csr.py` | `CSRMatrix` chính thức (bất biến): invariants, `from_coo`, `get`, `row_sum`, `matvec`, `transpose`, `to_dense` |
+| `conversion.py` | `coo_to_csr_arrays`: validate và chuẩn hoá COO thành `(row_ptr, col_idx, values)` |
+| `_validation.py` | Helper dùng chung: `check_dimension`, `check_index`, `check_vector_1d`, `contains_bool` |
+| `__init__.py` | Export công khai `CSRMatrix` |
 
-## Lỗi
+## Lỗi (theo `MATRIX_CONVENTIONS.md`)
 
 | Tình huống | Lỗi |
 |---|---|
-| Kích thước < 1 hoặc không phải số nguyên, entry sai dạng hoặc chứa `bool`, value NaN/inf, tổng bị tràn | `ValueError` |
-| Index sai (ngoài ma trận hoặc không phải số nguyên), ở `from_coo`, `get`, `row_sum` | `IndexError` |
+| Kích thước `< 1` hoặc không phải số nguyên (`bool`, float, chuỗi, `None`) | `ValueError` |
+| COO entry sai cấu trúc, chứa `bool`/phi số, hoặc COO index không biểu diễn số nguyên hợp lệ (`2.5`, `NaN`, `inf`) | `ValueError` |
+| Value không hữu hạn (`NaN`, `±inf`) hoặc tổng duplicate / phép tính `matvec` tràn thành không hữu hạn | `ValueError` |
+| CSR arrays vi phạm invariants, sai dtype/`bool`, hoặc vector `matvec` sai chiều/độ dài/kiểu/`NaN`/`inf` | `ValueError` |
+| COO coordinate nguyên nằm ngoài dimensions | `IndexError` |
+| `get()` / `row_sum()` nhận index không phải số nguyên (`bool`, `1.0`) hoặc nằm ngoài phạm vi | `IndexError` |
 
 ## Tích hợp
 
-- **TV5:** đọc `row_ptr`, `col_idx`, `values` (chỉ đọc); tạo kết quả bằng `CSRMatrix(n_rows, n_cols, row_ptr, col_idx, values)`.
-- **TV1:** dùng `A.shape` và `A.to_dense()` (chỉ để vẽ heatmap) thay cho `MockCSR`.
-- **TV3:** trả về list `(row, col, value)` hoặc mảng NumPy shape `(m, 3)` rồi gọi `CSRMatrix.from_coo`.
+- **TV4 & TV5:** cùng dùng một lớp `CSRMatrix` duy nhất trong `src/core/csr.py` (`from src.core import CSRMatrix`).
+- **TV1 (GUI):** dùng `A.shape`, `A.get`, `A.row_sum`, `A.matvec`, `A.transpose`, và `A.to_dense()` (chỉ cho hiển thị nhỏ).
+- **TV3 (Input):** trả về list `(row, col, value)` hoặc mảng NumPy shape `(m, 3)` rồi gọi `CSRMatrix.from_coo`.
