@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from src.core.csr import CSRMatrix
+from tests.reference_dense import DenseReference
 
 NAN, INF = float("nan"), float("inf")
 
@@ -156,11 +157,46 @@ def test_invalid_dimensions(shape):
         CSRMatrix.from_coo(*shape, [])
 
 
-@pytest.mark.parametrize("entry", [(3, 0, 1), (-1, 0, 1), (0, 4, 1), (0, -1, 1),
-                                   (0.5, 0, 1), (0, NAN, 1), (0, INF, 1)])  # ngoài ma trận hoặc không nguyên
+@pytest.mark.parametrize("entry", [(3, 0, 1), (-1, 0, 1), (0, 4, 1), (0, -1, 1)])
 def test_invalid_entry_index(entry):
     with pytest.raises(IndexError):
         CSRMatrix.from_coo(3, 4, [entry])
+
+
+@pytest.mark.parametrize("entry", [(0.5, 0, 1), (0, NAN, 1), (0, INF, 1)])
+def test_non_integer_entry_index_raises_value_error(entry):
+    with pytest.raises(ValueError):
+        CSRMatrix.from_coo(3, 4, [entry])
+
+
+@pytest.mark.parametrize("entries", [
+    [()],
+    [(), ()],
+    np.empty((0, 4)),
+    np.empty((2, 0, 3)),
+])
+def test_malformed_empty_coo_inputs_are_rejected(entries):
+    with pytest.raises(ValueError):
+        CSRMatrix.from_coo(3, 4, entries)
+
+
+def test_uint64_and_oversized_python_int_coordinates():
+    big_u64 = np.array([[2**63, 0, 1]], dtype=np.uint64)
+    with pytest.raises(IndexError, match=str(2**63)):
+        CSRMatrix.from_coo(3, 4, big_u64)
+
+    for bad_row in (2**63, 2**100, -(2**100)):
+        with pytest.raises(IndexError, match=str(bad_row)):
+            CSRMatrix.from_coo(3, 4, [(bad_row, 0, 1)])
+        with pytest.raises(IndexError, match=str(bad_row)):
+            CSRMatrix.from_coo(3, 4, [(bad_row, 0, 1.0)])
+
+    assert CSRMatrix.from_coo(3, 4, [(2.0, 1.0, 5.5)]).get(2, 1) == 5.5
+    with pytest.raises(ValueError):
+        CSRMatrix.from_coo(3, 4, [(1.5, 0, 1.0)])
+
+    with pytest.raises(ValueError):
+        CSRMatrix.from_coo(3, 4, np.array([[0, 0, 1]], dtype=object))
 
 
 @pytest.mark.parametrize("value", [NAN, INF, -INF])
@@ -218,6 +254,34 @@ def test_row_sum_invalid_index(i):
     (1, 2, [0, 1], [0], [NAN]),           # value NaN
 ])
 def test_constructor_rejects_broken_invariants(args):
+    with pytest.raises(ValueError):
+        CSRMatrix(*args)
+
+
+def test_constructor_accepts_valid_empty_arrays():
+    A = CSRMatrix(2, 3, [0, 0, 0], [], [])
+    B = CSRMatrix(2, 3, [0, 0, 0], np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64))
+    assert A == B and A.nnz == 0
+
+
+@pytest.mark.parametrize("args", [
+    (1, 2, [0, True], [0], [1.0]),                                  # bool trộn int trong row_ptr
+    (1, 2, [0, 1], [False], [1.0]),                                 # bool trong col_idx
+    (1, 2, [0, 1], [0], [True]),                                    # bool trong values
+    (1, 2, [0, 2], [0, 1], [1.5, True]),                            # bool trộn float trong values
+    (1, 2, [0, 1], [0], np.array([True])),                          # ndarray bool trong values
+    (1, 2, [0, 1], [0], ["1.5"]),                                   # chuỗi số trong values
+    (1, 2, [0, 1], [0], [1 + 2j]),                                  # số phức trong values
+    (1, 2, [0, 1], [0], np.array([1.0], dtype=object)),             # object array trong values
+    (1, 2, [0, 1], [0], [object()]),                                # object không phải số
+    (1, 2, np.array([0, 2**63], dtype=np.uint64), [0], [1.0]),      # uint64 tràn int64
+    (1, 2, [0, 0], np.array([], dtype=bool), []),                   # mảng rỗng sai dtype (col_idx)
+    (1, 2, [0, 0], np.array([], dtype=str), []),                    # mảng rỗng sai dtype (col_idx)
+    (1, 2, [0, 0], [], np.array([], dtype=bool)),                   # mảng rỗng sai dtype (values)
+    (1, 2, [0, 0], [], np.array([], dtype=complex)),                # mảng rỗng sai dtype (values)
+    (1, 2, [0, 0], [], np.array([], dtype=object)),                 # mảng rỗng sai dtype (values)
+])
+def test_constructor_rejects_invalid_dtypes_and_coercions(args):
     with pytest.raises(ValueError):
         CSRMatrix(*args)
 
@@ -282,3 +346,93 @@ def test_matrix_is_immutable():
             setattr(A, name, 1)
     with pytest.raises(AttributeError):
         del A.values
+
+
+# --------------------------------------------------------- matvec / transpose
+
+def test_matvec_matches_dense_reference_and_preserves_inputs():
+    A = sample()
+    x = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+    x_before = x.copy()
+    csr_before = csr_lists(A)
+
+    y = A.matvec(x)
+    ref_y = DenseReference.from_coo(3, 4, SAMPLE).matvec(x)
+
+    assert isinstance(y, np.ndarray) and y.ndim == 1
+    assert y.dtype == np.float64 and y.shape == (3,)
+    np.testing.assert_allclose(y, ref_y, rtol=1e-9, atol=1e-12)
+    np.testing.assert_array_equal(x, x_before)
+    assert csr_lists(A) == csr_before
+
+
+@pytest.mark.parametrize("n_rows, n_cols, entries, x", [
+    (4, 5, [], [1, 2, 3, 4, 5]),                                  # empty matrix
+    (5, 4, [(1, 1, 2), (1, 3, 4), (3, 0, 6)], [1, 2, 3, 4]),      # empty rows & empty col
+    (1, 5, [(0, 0, 2.0), (0, 4, -3.0)], [1, 2, 3, 4, 5]),         # 1x5 rectangular
+    (5, 1, [(0, 0, 2.0), (3, 0, -4.0)], [2.5]),                   # 5x1 rectangular
+])
+def test_matvec_empty_and_rectangular_matrices(n_rows, n_cols, entries, x):
+    A = CSRMatrix.from_coo(n_rows, n_cols, entries)
+    ref = DenseReference.from_coo(n_rows, n_cols, entries)
+    y = A.matvec(x)
+    assert y.shape == (n_rows,) and y.dtype == np.float64
+    np.testing.assert_allclose(y, ref.matvec(x), rtol=1e-9, atol=1e-12)
+
+
+@pytest.mark.parametrize("bad_x", [
+    [],                                       # sai độ dài (0 != 4)
+    [1.0, 2.0, 3.0],                          # sai độ dài (3 != 4)
+    [1.0, 2.0, 3.0, 4.0, 5.0],                # sai độ dài (5 != 4)
+    [[1.0, 2.0, 3.0, 4.0]],                   # 2D
+    1.0,                                      # 0D scalar
+    [True, 2.0, 3.0, 4.0],                    # bool trộn float
+    np.array([True, False, True, False]),     # ndarray bool
+    ["1", "2", "3", "4"],                     # chuỗi số
+    [1 + 2j, 0, 0, 0],                        # số phức
+    np.array([1.0, 2.0, 3.0, 4.0], dtype=object),  # object array
+    [1.0, NAN, 3.0, 4.0],                     # NaN
+    [1.0, INF, 3.0, 4.0],                     # +inf
+    [1.0, -INF, 3.0, 4.0],                    # -inf
+])
+def test_matvec_rejects_invalid_vectors(bad_x):
+    with pytest.raises(ValueError):
+        sample().matvec(bad_x)
+
+
+def test_matvec_rejects_arithmetic_overflow():
+    A_mul = CSRMatrix.from_coo(1, 1, [(0, 0, 1e308)])
+    with pytest.raises(ValueError):
+        A_mul.matvec([10.0])
+
+    A_add = CSRMatrix.from_coo(1, 2, [(0, 0, 1e308), (0, 1, 1e308)])
+    with pytest.raises(ValueError):
+        A_add.matvec([1.0, 1.0])
+
+
+@pytest.mark.parametrize("n_rows, n_cols, entries", [
+    (3, 4, SAMPLE),                                                # ma trận mẫu chữ nhật
+    (4, 5, []),                                                    # empty matrix
+    (5, 4, [(1, 1, 2), (1, 3, 4), (3, 0, 6)]),                     # empty rows & empty col 2
+    (1, 5, [(0, 0, 2.0), (0, 4, -3.0)]),                           # 1x5 -> 5x1
+    (5, 1, [(0, 0, 2.0), (3, 0, -4.0)]),                           # 5x1 -> 1x5
+])
+def test_transpose_matches_dense_reference_and_is_involutive(n_rows, n_cols, entries):
+    A = CSRMatrix.from_coo(n_rows, n_cols, entries)
+    csr_before = csr_lists(A)
+
+    AT = A.transpose()
+    ref_t = DenseReference.from_coo(n_rows, n_cols, entries).transpose()
+    ref_ptr, ref_col, ref_val = ref_t.to_csr_arrays()
+
+    assert isinstance(AT, CSRMatrix)
+    assert AT.shape == (n_cols, n_rows) and AT.nnz == A.nnz
+    assert (AT.row_ptr.dtype, AT.col_idx.dtype, AT.values.dtype) == (np.int64, np.int64, np.float64)
+    np.testing.assert_array_equal(AT.row_ptr, ref_ptr)
+    np.testing.assert_array_equal(AT.col_idx, ref_col)
+    np.testing.assert_allclose(AT.values, ref_val, rtol=1e-9, atol=1e-12)
+
+    # (A^T)^T == A và ma trận gốc không đổi, vẫn bất biến
+    assert AT.transpose() == A
+    assert csr_lists(A) == csr_before
+    assert not A.values.flags.writeable and not AT.values.flags.writeable
