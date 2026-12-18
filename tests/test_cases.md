@@ -1,5 +1,6 @@
 # Test Cases – Sparse Matrix Computation Engine
-Run test: python -m pytest -v tests/test_operations_prototype.py
+- Run oracle scenario tests: `python -m pytest -v tests/test_operations_prototype.py`
+- Run full test suite: `python -m pytest -v`
 
 ## Conventions
 | Rule | Value |
@@ -224,7 +225,14 @@ Merge: `(0,0) = 0` → removed; `(2,2) = 0` → removed; `(1,1) = 3`; `(2,0) = 4
 
 ## Mapping to tests
 
-| Test case | Test function |
-|---|---|
-| TC01–TC07 | `test_tc01_shared_sample` … `test_tc07_single_nonzero` |
-| TC08 | `test_tc08_unsorted_entries_and_errors` |
+> **Lưu ý phân biệt quan trọng:** `tests/test_operations_prototype.py` (TC01–TC08) gọi `check_dense_reference()` và `check_error_rules()` trên **`DenseReference`** — tức là kiểm chứng **test oracle**, **không** trực tiếp kiểm thử `CSRMatrix`. Việc kiểm thử implementation thật nằm ở các file test chuyên biệt bên dưới.
+
+| Nhóm kiểm thử | File test | Đối tượng kiểm chứng thực tế |
+|---|---|---|
+| Dense Reference oracle scenarios (TC01–TC08) | `tests/test_operations_prototype.py` | `DenseReference` trong `tests/reference_dense.py` (không test `CSRMatrix`) |
+| Actual COO → CSR conversion | `tests/test_conversion.py` | `coo_to_csr_arrays()` trong `src/core/conversion.py` |
+| CSR invariants & basic operations | `tests/test_csr_matrix.py` | `CSRMatrix` (`__init__`, 7 invariants, `get`, `row_sum`, `to_dense`) trong `src/core/csr.py` |
+| `matvec` & `transpose` operations | `tests/test_operations.py` | `CSRMatrix.matvec()` và `CSRMatrix.transpose()` (gồm randomized & algebraic tests) |
+| IO → Core integration | `tests/test_integration.py` | Chuỗi `read_coo()` → `CSRMatrix.from_coo()` → `get` / `row_sum` / `matvec` / `transpose` |
+| CSV parser & invalid fixtures | `tests/test_reader.py` | `read_coo()` và `COOData` trong `src/io/reader.py` |
+| GUI mock backend (Week 1 prototype) | `tests/test_gui_mock_backend.py` | `MockCSR` và `run_operation()` trong `src/gui/mock_backend.py` |

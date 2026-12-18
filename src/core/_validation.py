@@ -2,7 +2,7 @@ import operator
 
 import numpy as np
 
-MIN_DIMENSION = 1 # 0 hỗ trợ ma trận  có row / col = 0
+MIN_DIMENSION = 1  # Không hỗ trợ ma trận có n_rows = 0 hoặc n_cols = 0 (yêu cầu >= 1)
 
 
 def contains_bool(values):

@@ -41,12 +41,16 @@ Kiểm tra tự động phần logic: `pytest tests/test_gui_mock_backend.py`
 | `heatmap.py` | Vẽ heatmap bằng Matplotlib |
 | `mock_backend.py` | `MockCSR` + `run_operation()` giả lập CSR Core |
 
-## Tích hợp Week 2
+## Tích hợp Week 2 (Kế hoạch — chưa triển khai)
 
-Chỉ cần đổi `MockCSR` bằng `CSRMatrix` thật (cần `get`, `row_sum`, `matvec`, `transpose`, `shape`,
-`row_ptr`, `col_idx`, `values`) và đọc file qua `src/io/reader.py` trong `_browse_file()`.
-Heatmap dùng `to_dense()` chỉ để **vẽ**, không dùng để tính toán.
-
-## Screenshot
-
-Lưu ảnh chụp cửa sổ thật vào `reports/gui_prototype.png`.
+- Thay `MockCSR` bằng IO parser thật (`src/io/reader.py::read_coo`) và `CSRMatrix` thật (`src/core/csr.py`); **không** duy trì một mock computation backend riêng trong ứng dụng chính.
+- Ảnh **Sparse Matrix Workbench** của giảng viên là **tài liệu tham khảo khái niệm (conceptual reference)**, không bắt buộc sao chép pixel-perfect.
+- Giao diện hướng tới 3 khu vực khái niệm:
+  1. **Controls / Inputs** — chọn file, chọn phép toán, nhập tham số.
+  2. **Live Workspace / Visual Trace** — hiển thị trực quan hóa và dấu vết thao tác.
+  3. **Visible Evidence** — kết quả tính toán, thông số ma trận (kích thước, NNZ, density, dung lượng CSR) và trạng thái xác minh từ kết quả chạy thật.
+- Trực quan hóa chính dự kiến là **Nonzero Map** dựa trên dữ liệu CSR thực tế.
+- Parser hiện tại (`src/io/reader.py`) chỉ hỗ trợ định dạng CSV của dự án; hộp thoại chọn file ở Week 2 chỉ nên lọc file `.csv`.
+- Chỉ hiển thị các tham số phù hợp với phép toán đang chọn; mọi kết quả và trạng thái xác minh phải lấy từ tính toán thực tế trên `CSRMatrix`.
+- Giới hạn trực quan hóa cho ma trận lớn **không được cản trở** việc chạy các phép toán CSR (`get`, `row_sum`, `matvec`, `transpose`).
+- *(Nhóm đã thống nhất không bắt buộc chụp ảnh màn hình GUI cho mốc này.)*

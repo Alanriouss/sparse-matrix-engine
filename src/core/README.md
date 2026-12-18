@@ -48,7 +48,7 @@ A.to_dense()                 # chỉ dùng để hiển thị/đối chiếu quy
 
 | File | Vai trò |
 |---|---|
-| `csr.py` | `CSRMatrix` chính thức (bất biến): invariants, `from_coo`, `get`, `row_sum`, `matvec`, `transpose`, `to_dense` |
+| `csr.py` | `CSRMatrix` chính thức: invariants, khóa thuộc tính & mảng read-only, `from_coo`, `get`, `row_sum`, `matvec`, `transpose`, `to_dense` |
 | `conversion.py` | `coo_to_csr_arrays`: validate và chuẩn hoá COO thành `(row_ptr, col_idx, values)` |
 | `_validation.py` | Helper dùng chung: `check_dimension`, `check_index`, `check_vector_1d`, `contains_bool` |
 | `__init__.py` | Export công khai `CSRMatrix` |
@@ -63,6 +63,12 @@ A.to_dense()                 # chỉ dùng để hiển thị/đối chiếu quy
 | CSR arrays vi phạm invariants, sai dtype/`bool`, hoặc vector `matvec` sai chiều/độ dài/kiểu/`NaN`/`inf` | `ValueError` |
 | COO coordinate nguyên nằm ngoài dimensions | `IndexError` |
 | `get()` / `row_sum()` nhận index không phải số nguyên (`bool`, `1.0`) hoặc nằm ngoài phạm vi | `IndexError` |
+
+## Đảm bảo về tính bất biến (Immutability Guarantees)
+
+- `CSRMatrix` chặn gán lại hoặc xóa thuộc tính (`__setattr__`, `__delattr__` raise `AttributeError`).
+- `_frozen_array()` luôn tạo bản sao mảng NumPy riêng và đặt `array.flags.writeable = False`, giúp ngăn sửa nhầm dữ liệu trực tiếp (ví dụ `A.values[0] = 0` raise `ValueError`).
+- **Giới hạn đã xác minh:** đây là cơ chế bảo vệ chống sửa nhầm trên NumPy; mã nguồn cố ý vẫn có thể bật lại quyền ghi bằng `A.values.setflags(write=True)`. Không cần cơ chế immutable phức tạp hơn cho phạm vi hiện tại (có thể xem xét sau nếu cần).
 
 ## Tích hợp
 

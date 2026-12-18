@@ -1,24 +1,31 @@
 # Algorithm Analysis – `matvec` and `transpose` (Week 1)
 
+> **Status:** `DRAFT — Week 1 Algorithm Analysis`
+> Tài liệu phân tích kỹ thuật cấp thành viên (TV5), **không phải** quy ước chuẩn toàn dự án (xem `MATRIX_CONVENTIONS.md` cho quy ước chung). Có thể được cập nhật trong Week 2 khi tích hợp và hoàn thiện chi tiết.
+
 Notation: `n_rows`, `n_cols`, `nnz` = number of stored nonzeros.
 
 ## 1. `matvec(A, x)` – CSR SpMV
 
-For each row `i`, iterate over `k ∈ [row_ptr[i], row_ptr[i+1])` and accumulate
-`values[k] * x[col_idx[k]]`. Zero entries are never touched because they are
-not stored.
+Implemented in `CSRMatrix.matvec()` (`src/core/csr.py`) using `check_vector_1d()` (`src/core/_validation.py`).
 
-| Metric | Bound |
+1. **Input validation (`check_vector_1d`):** checks 1D shape, rejects `bool` / non-numeric dtypes, verifies `len(x) == n_cols`, creates a `float64` copy (`vec`) so the caller's vector is never mutated, and checks `np.all(np.isfinite(vec))`. Scanning and copying all `n_cols` entries takes **O(n_cols)** time and **O(n_cols)** auxiliary space.
+2. **CSR computation kernel:** for each row `i`, iterate over `k ∈ [row_ptr[i], row_ptr[i+1])` and accumulate `values[k] * vec[col_idx[k]]` (with `math.isfinite(acc)` overflow check). Zero entries are never touched because they are not stored.
+
+| Scope / Metric | Bound |
 |---|---|
-| Time  | **O(nnz + n_rows)** |
-| Extra space (excluding `y`) | **O(1)** |
-| Output `y` space | O(n_rows) |
+| **CSR computation kernel** (after validation) — Time | **O(nnz + n_rows)** |
+| **CSR computation kernel** — Auxiliary space (excluding `vec`, `y`) | **O(1)** |
+| **Complete public `matvec()` call** — Time | **O(n_cols + nnz + n_rows)** |
+| **Complete public `matvec()` call** — Auxiliary space (normalized `vec` copy) | **O(n_cols)** |
+| **Complete public `matvec()` call** — Output `y` space | **O(n_rows)** |
+| **Complete public `matvec()` call** — Total extra space | **O(n_cols + n_rows)** |
 
 Comparison with dense: dense SpMV is O(n_rows · n_cols). For sparse matrices
-(`nnz ≪ n_rows · n_cols`) CSR matvec is asymptotically much faster and
-requires much less memory.
+(`nnz ≪ n_rows · n_cols`) CSR `matvec` is asymptotically much faster and
+requires much less memory, even including the O(n_cols) vector validation pass.
 
-Dimension check: `len(x) != n_cols` raises `ValueError` before any work.
+Dimension check: `len(x) != n_cols` raises `ValueError` before any CSR work.
 
 ## 2. `transpose(A)` – CSR → CSR
 
