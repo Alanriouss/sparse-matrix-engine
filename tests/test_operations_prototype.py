@@ -152,7 +152,17 @@ def check_error_rules(make, get, row_sum, matvec):
     for bad_coord in [(3, 0, 1.0), (0, 4, 1.0), (-1, 0, 1.0)]:
         with pytest.raises(IndexError):
             make(3, 4, [bad_coord])
-    for bad_entry in [(True, 0, 1.0), (0, False, 1.0), (0, 0, NAN), (0, 0, INF), (0, 0, -INF)]:
+    for bad_entry in [
+        (True, 0, 1.0),
+        (0, False, 1.0),
+        (0, 0, True),
+        (0, 0, False),
+        (0, 0, np.bool_(True)),
+        (0, 0, np.bool_(False)),
+        (0, 0, NAN),
+        (0, 0, INF),
+        (0, 0, -INF),
+    ]:
         with pytest.raises(ValueError):
             make(3, 4, [bad_entry])
     for bad_len in (0, 3, 5):

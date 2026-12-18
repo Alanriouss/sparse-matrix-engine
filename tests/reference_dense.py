@@ -38,6 +38,8 @@ def _check_index(name: str, value: object, bound: int) -> int:
 
 """Ép value về float và bảo đảm finite, ngược lại ValueError."""
 def _to_finite_float(value: object, where: str) -> float:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{where}: value {value!r} is not a valid real number")
     try:
         as_float = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
