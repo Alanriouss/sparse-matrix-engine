@@ -71,7 +71,10 @@ def test_index_out_of_range_raises(tmp_path):
         read_coo(write(tmp_path, "3,4\n0,4,5\n"))  # col == n_cols
 
 
-@pytest.mark.parametrize("header", ["3.5,4", "a,4", "3,", ",4", "-3,4", "3,-4", "1_0,4"])
+@pytest.mark.parametrize(
+    "header",
+    ["0,4", "3,0", "0,0", "3.5,4", "a,4", "3,", ",4", "-3,4", "3,-4", "1_0,4"],
+)
 def test_invalid_dimensions_raise(tmp_path, header):
     with pytest.raises(ValueError):
         read_coo(write(tmp_path, header + "\n"))
