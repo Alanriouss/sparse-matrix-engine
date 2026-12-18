@@ -56,7 +56,7 @@ Dùng ví dụ đầu vào tọa độ từ tài liệu giảng viên làm **fix
 
 ## 2. Phạm vi và Mức độ ưu tiên (Scope & Priority)
 
-### P0 — Bắt buộc hoàn thành trước Feature Freeze (27/12)
+### P0 — Bắt buộc hoàn thành tại CP3 (25/12) và ổn định trước Feature Freeze (27/12)
 - Nối GUI (`src/gui/`) với `read_coo()` và `CSRMatrix.from_coo()`, gỡ bỏ `MockCSR` khỏi luồng chạy chính, hỗ trợ đủ 4 phép toán, Nonzero Map trực tiếp từ CSR arrays, quản lý trạng thái (`input_matrix`, `operation_result`, `transpose`, `Reset`, giữ state khi lỗi) và nhãn `Complete` / `Partial` / `Disabled`.
 - Hỗ trợ và kiểm thử **on-disk I/O quy mô lớn** ($\ge 100{,}000$ hàng, $\ge 1{,}000{,}000$ NNZ), kiểm tra round-trip và đo **peak process memory thực tế** so với RAM budget.
 - Thực hiện bộ **benchmark tái lập được** (uniform & power-law; 10k / 100k / 1M NNZ; conversion time, matvec time, peak memory, memory per NNZ; kèm ít nhất 1 dense-preferred workload).
@@ -102,27 +102,51 @@ Kiểm chứng trực tiếp trên nhánh `main` tại commit `df72ca4` (`python
 | **TV4** (anhdaden) | `benchmarks/`, `reports/` *(hỗ trợ `src/core/` khi có bug repro)* | Xây dựng workload uniform & power-law, benchmark 10k/100k/1M NNZ, chứng minh dense-preferred workload, hỗ trợ TV3 đo peak process RSS (tách bạch 4 chỉ số bộ nhớ); chỉ sửa Core khi có lỗi tái lập. | Script benchmark tái lập được, kết quả máy đọc được (CSV/JSON) + báo cáo hiệu năng & RAM tách rõ 4 chỉ số bộ nhớ. |
 | **TV5** (Technical Coordinator) | Tích hợp, Review & Nghiệm thu | Tạo nhánh `week2-integration` từ `main`, review PR theo contract, theo dõi rubric, chạy regression & nghiệm thu end-to-end, điều phối báo cáo/slides/rehearsal. | Nhánh tích hợp sạch, acceptance checklist hoàn chỉnh, bản RC sẵn sàng thuyết trình 29/12. |
 
-### Chi tiết triển khai & ranh giới theo từng thành viên
+### Chi tiết triển khai, ranh giới & mốc bàn giao theo từng thành viên
 
-- **TV1 — Chia 3 mốc thực hiện (tránh code phức tạp kiểu framework/factory):**
-  1. *Mốc 1 (Vertical Slice):* Nạp CSV thật qua `read_coo()` → `CSRMatrix.from_coo()`, hiển thị kích thước, `nnz`, density, CSR storage bytes và Nonzero Map cơ bản từ `row_ptr`/`col_idx`/`values`.
-  2. *Mốc 2 (4 Operations):* Nối `get`, `row_sum`, `matvec`, `transpose`, thêm **COO text input/editor đơn giản** (không cần spreadsheet editor) & nhập vector `x`, gỡ `MockCSR` khỏi luồng chính.
-  3. *Mốc 3 (State & Evidence):* Hoàn thiện quản lý `input_matrix` / `operation_result`, `Reset`, giữ state khi lỗi, trạng thái `Complete`/`Partial`/`Disabled`, hiển thị bằng chứng Dense vs. Sparse tách bạch (Dense theoretical storage `float64` không cấp phát mảng lớn, CSR array `nbytes`, thời gian chạy phép toán tương đương, bằng chứng RSS khi có sẵn) và **kiểm chứng độ đúng độc lập tối giản cho ma trận nhỏ** (`Match`/`Mismatch` + sai số số học theo `rtol=1e-9, atol=1e-12`; hiển thị rõ không chạy/không khả dụng trên ma trận lớn; không import `tests/reference_dense.py`, không thay thế tính toán CSR bằng Dense, không hardcode nhãn `Verified`).
+> **Quy ước deadline:** `20:00 (GMT+7)` cho mọi mốc bàn giao, trừ khi có thông báo khác.
+
+- **TV1 — GUI Workbench & Integration (tránh code phức tạp kiểu framework/factory):**
+  - **19/12:** Nộp bản mockup GUI tĩnh bằng HTML (`docs/ui_reference/workbench_mockup.html`).
+  - **20/12 (CP0):** Chốt bố cục GUI và thống nhất cách GUI gọi trực tiếp các hàm Core & I/O thật.
+  - **22/12 (CP1):** Demo vertical slice chạy thật đầu tiên: nhập/nạp ma trận nhỏ → `CSRMatrix` → kết quả phép toán thật.
+  - **24/12 (CP2):** Tích hợp đủ 4 phép toán (`get`, `row_sum`, `matvec`, `transpose`), thêm **COO text input/editor đơn giản** (không cần spreadsheet editor), nhập vector `x`, Nonzero Map trực tiếp từ `row_ptr`/`col_idx`/`values` và thống kê cơ bản.
+  - **25/12 (CP3):** Gỡ bỏ `MockCSR` khỏi luồng chạy chính; hoàn thiện tích hợp backend thật, kiểm tra hợp lệ đầu vào, quản lý trạng thái (`input_matrix` / `operation_result`, `Reset`, giữ state khi lỗi, `Complete`/`Partial`/`Disabled`), bằng chứng Dense vs. Sparse tách bạch (Dense theoretical storage `float64` không cấp phát mảng lớn, CSR array `nbytes`, thời gian chạy phép toán tương đương, bằng chứng RSS khi có sẵn) và **kiểm chứng độ đúng độc lập tối giản cho ma trận nhỏ** (`Match`/`Mismatch` + sai số số học theo `rtol=1e-9, atol=1e-12`; báo không khả dụng/không chạy với ma trận lớn; không import `tests/reference_dense.py`, không thay thế tính toán CSR bằng Dense, không hardcode nhãn `Verified`).
+  - **26/12 (Buffer):** Sửa lỗi GUI, xác minh tích hợp và chuẩn bị luồng demo cuối cùng. **Không thêm tính năng UI mới.**
   - *Yêu cầu bắt buộc:* TV1 phải hiểu và giải thích được từng hàm chính mình viết trong buổi thuyết trình.
-- **TV2 — Kế thừa thay vì viết lại:**
+- **TV2 — Testing & Correctness (kế thừa thay vì viết lại):**
   - Rà soát `tests/test_conversion.py`, `test_csr_matrix.py`, `test_operations.py`, `test_integration.py`, `test_reader.py` trước; **không** viết lại các Core integration test đã hoàn thiện ở Tuần 1.
-  - Tập trung viết test cho: I/O đĩa mới & round-trip của TV3; logic quản lý state GUI (tách khỏi Tkinter để chạy headless bằng `pytest`: `transpose` không ghi đè `input_matrix`, `Reset`, lỗi không để lại kết quả cũ).
-- **TV3 — Đo trước khi tối ưu & Đặc tả thiết kế I/O trước khi code:**
+  - **19/12:** Nộp báo cáo rà soát (audit) bộ test hiện có và các khoảng trống coverage cần bổ sung.
+  - **21/12:** Nộp PR test đầu tiên phủ các ca Core/I/O quan trọng, đầu vào không hợp lệ và ca biên.
+  - **23/12:** Hoàn thiện integration tests và kiểm chứng độc lập bằng `DenseReference` (`rtol=1e-9, atol=1e-12`) cho ma trận nhỏ.
+  - **25/12 (CP3):** Hoàn thiện bộ test bắt buộc: ma trận rỗng, hàng rỗng, duplicate coordinates, zero cancellation, invalid indices, sai dimension, I/O mới & round-trip, và logic quản lý state GUI chạy headless (`transpose` không ghi đè `input_matrix`, `Reset`, lỗi không để lại kết quả cũ).
+  - **26/12 (Buffer):** Nộp kết quả kiểm thử cuối cùng và các giới hạn đã biết; chạy lại toàn bộ regression tests và xác minh tích hợp.
+- **TV3 — Large-scale I/O (đo trước khi tối ưu & chốt thiết kế I/O trước khi code):**
   - Đo đạc mức tiêu thụ bộ nhớ thực tế của toàn bộ pipeline `CSV → read_coo() → CSRMatrix.from_coo()` hiện tại (lưu ý `read_coo()` đọc tuần tự từng dòng nhưng vẫn nạp toàn bộ `COOData.entries` vào RAM); xác định rõ bottleneck bộ nhớ trước khi tối ưu và **tránh viết lại parser nếu chưa có bằng chứng bottleneck**.
-  - **Sản phẩm bàn giao trung gian bắt buộc (trước khi triển khai I/O đĩa):** Viết một **bản đặc tả thiết kế I/O ngắn (short I/O design specification)** gồm: (1) định dạng lưu trên đĩa (chọn sau khi kiểm tra tương thích với repository, không áp đặt trước), (2) metadata bắt buộc (`n_rows`, `n_cols`, `nnz`, tên mảng và `dtypes`), (3) cách xử lý ma trận rỗng (`nnz == 0`, kích thước dương) và hàng rỗng, (4) giao diện đọc/ghi (read/write interface), và (5) hành vi RAM kỳ vọng.
-  - Triển khai đọc–ghi đĩa cho ma trận CSR quy mô lớn (giữ tương thích `COOData` và `CSRMatrix`), kiểm thử round-trip ở quy mô $\ge 100\text{k}$ hàng & $1\text{M}$ NNZ, và tạo fixture demo `2×3` ở Mục 1.2.
-- **TV4 — Số liệu thật, không suy đoán & Phân biệt rõ 4 chỉ số bộ nhớ:**
-  - Chạy đo thực tế trên cùng cấu hình máy với seed cố định cho cả 2 phân bố (uniform, power-law) ở 10k / 100k / 1M NNZ; xuất số liệu máy đọc được (CSV/JSON) và bảng so sánh với Dense (gồm 1 workload mà Dense tốt hơn Sparse, ví dụ ma trận mật độ cao).
-  - Dùng **peak process RSS** làm chỉ số bộ nhớ thực tế chính; chỉ dùng `tracemalloc` làm thông tin bổ sung về cấp phát Python (vì `tracemalloc` đứng một mình **không đủ** để phản ánh toàn bộ bộ nhớ tiến trình gồm C-buffer của NumPy), và tách riêng **CSR array `nbytes`** là chỉ số dung lượng mảng.
-  - Báo cáo benchmark bắt buộc tách bạch **4 chỉ số** (không dùng lẫn lộn): (1) Dense theoretical storage, (2) CSR array storage, (3) Actual peak process RSS, và (4) Memory per nonzero.
-  - Hỗ trợ TV3 đo peak process RSS trên pipeline I/O 100k×1M. Không tự sửa Core nếu không có test tái hiện lỗi.
-- **TV5 — Review và điều phối, không làm thay code của nhóm:**
-  - Đóng vai trò người gác cổng contract (`MATRIX_CONVENTIONS.md`, `docs/INTEGRATION_CONTRACT.md`), điều phối xử lý xung đột tích hợp và tổng hợp checklist nghiệm thu.
+  - **19/12:** Nộp **bản nháp thiết kế I/O (I/O design draft)** gồm: (1) định dạng lưu trên đĩa (chọn sau khi kiểm tra tương thích với repository, không áp đặt trước), (2) metadata bắt buộc (`n_rows`, `n_cols`, `nnz`, tên mảng và `dtypes`), (3) cách xử lý ma trận rỗng (`nnz == 0`, kích thước dương) và hàng rỗng, (4) giao diện đọc/ghi (read/write interface), và (5) hành vi RAM kỳ vọng.
+  - **20/12 (CP0):** Chốt định dạng I/O và giao diện với TV1 và TV4 (kèm chuẩn bị fixture demo `2×3` ở Mục 1.2).
+  - **22/12 (CP1):** Hoàn thiện chức năng lưu/đọc (save/load) cơ bản và demo round-trip thành công trên ma trận nhỏ.
+  - **24/12 (CP2):** Demo I/O quy mô lớn với tối thiểu **100,000 hàng và 1,000,000 NNZ**.
+  - **25/12 (CP3):** Hoàn thiện triển khai (giữ tương thích `COOData` và `CSRMatrix`), xác minh round-trip và bằng chứng bộ nhớ; hoàn tất giao diện I/O.
+  - **26/12 (Buffer):** Sửa các lỗi còn lại, xác minh lại bằng chứng và xác nhận giao diện I/O đã đóng băng.
+- **TV4 — Benchmark & Performance (số liệu thật & tách bạch 6 chỉ số đo):**
+  - Chạy đo thực tế trên cùng cấu hình máy với seed cố định; xuất số liệu máy đọc được (CSV/JSON).
+  - **Các chỉ số đo bắt buộc:** (1) **Conversion time**, (2) **Matvec time**, (3) **Actual peak process RSS** (chỉ số bộ nhớ thực tế chính), (4) **CSR array storage (`nbytes`)**, (5) **Memory per NNZ**, và (6) **Dense theoretical storage (`float64`)**. Tiếp tục tách bạch rõ dung lượng lý thuyết, CSR array storage, process RSS và `tracemalloc` (chỉ dùng `tracemalloc` làm thông tin bổ sung về cấp phát Python vì không phản ánh đầy đủ C-buffer của NumPy).
+  - **20/12 (CP0):** Chốt thiết kế benchmark, workloads (uniform & power-law + dense-preferred), metrics và kích thước đo.
+  - **22/12 (CP1):** Hoàn thiện script/khung benchmark và chạy demo thành công trên workload nhỏ.
+  - **24/12 (CP2):** Nộp kết quả benchmark sơ bộ cho cả workload uniform và power-law.
+  - **25/12 (CP3):** Hoàn tất benchmark đầy đủ cho các mốc **10k, 100k và 1M NNZ** (uniform, power-law và ít nhất 1 dense-preferred workload).
+  - **26/12 (Buffer):** Xác minh khả năng tái lập, hoàn thiện bảng kết quả, biểu đồ và báo cáo hiệu năng; hỗ trợ TV3 đo peak process RSS khi cần. Không tự sửa Core nếu không có test tái hiện lỗi.
+- **TV5 — Technical Review & Integration Lead (review và điều phối, không làm thay code của nhóm):**
+  - Đóng vai trò người gác cổng contract (`MATRIX_CONVENTIONS.md`, `docs/INTEGRATION_CONTRACT.md`) và điều phối tích hợp:
+  - **18/12:** Chốt nhánh tích hợp (`week2-integration`) và trách nhiệm từng thành viên.
+  - **20/12 (CP0):** Review và phê duyệt các quyết định thiết kế/giao diện tại CP0.
+  - **22/12 (CP1):** Review vertical slice hoạt động đầu tiên và nhận diện các integration blockers.
+  - **23/12:** Hoàn tất review tại Integration Checkpoint, phân công chủ sở hữu và deadline cho từng blocker.
+  - **25/12 (CP3):** Thực hiện review nghiệm thu P0 cuối cùng và ghi nhận rõ các yêu cầu đạt/chưa đạt.
+  - **26/12 (Buffer):** Xác minh việc xử lý blocker và trạng thái regression.
+  - **27/12:** Thực thi **Feature Freeze** chính thức.
+  - **28/12:** Xác minh Final RC, báo cáo, slide và luồng thuyết trình.
 
 ---
 
@@ -130,27 +154,34 @@ Kiểm chứng trực tiếp trên nhánh `main` tại commit `df72ca4` (`python
 
 ```mermaid
 flowchart TD
-    CP0["CP0 (18-20/12): Baseline main + nhánh week2-integration\n+ TV1 vertical slice nạp CSV thật"]
-    CP0 --> TV1_OP["TV1: Nối 4 phép toán + COO text editor + vector input"]
-    CP0 --> TV3_IO["TV3: Đo RAM pipeline + I/O design spec + On-disk I/O + fixture 2x3"]
-    CP0 --> TV4_BM["TV4: Script workload uniform/power-law + dense-preferred"]
-    CP0 --> TV2_AU["TV2: Audit suite + chuẩn bị test state GUI"]
+    CP0["CP0 (18-20/12): Design Freeze\nChốt nhánh week2-integration, GUI layout,\nđề xuất định dạng I/O, test audit & phương pháp benchmark"]
 
-    TV1_OP --> CP12["CP1-CP2 (21-23/12): GUI chạy 4 ops thật + I/O cơ bản"]
-    TV3_IO --> CP12
-    TV2_AU --> CP12
+    CP0 --> TV1_VS["TV1: Vertical slice đầu tiên\n(Input -> CSR -> Operation -> Result)"]
+    CP0 --> TV2_PR["TV2 (21/12): PR test đầu tiên\n(Core/IO, invalid inputs, edge cases)"]
+    CP0 --> TV3_SL["TV3: Save/load cơ bản +\nround-trip ma trận nhỏ"]
+    CP0 --> TV4_FW["TV4: Script/khung benchmark +\ndemo workload nhỏ"]
 
-    CP12 --> TV1_ST["TV1: State handling, Evidence, Partial/Disabled"]
-    CP12 --> TV3_LG["TV3 + TV4: Test I/O 100k rows / 1M NNZ & đo peak RAM"]
-    TV4_BM --> CP3["CP3 (24-26/12): Large-scale I/O, Benchmark & RAM evidence"]
-    TV3_LG --> CP3
-    TV1_ST --> CP3
-    CP12 --> TV2_IT["TV2: Test I/O mới + GUI state + regression"]
-    TV2_IT --> CP3
+    TV1_VS --> CP1["CP1 (22/12): First Working Slice\nVertical slice GUI + I/O round-trip nhỏ + khung benchmark"]
+    TV2_PR --> CP1
+    TV3_SL --> CP1
+    TV4_FW --> CP1
 
-    CP3 --> FF["27/12: Feature Freeze (chỉ sửa bug thiết yếu)"]
-    FF --> RC["28/12: Final RC (Full regression, docs, rehearsal)"]
-    RC --> DEMO["29/12: Presentation"]
+    CP1 --> IC["Integration Checkpoint (23/12)\nTích hợp thành phần, xử lý xung đột giao diện,\nTV2 hoàn thiện integration + DenseReference tests"]
+
+    IC --> TV1_OPS["TV1: Tích hợp 4 phép toán CSR +\nvector input + Nonzero Map + thống kê cơ bản"]
+    IC --> TV3_LG["TV3: Demo I/O quy mô lớn\n(>= 100k hàng, 1M NNZ)"]
+    IC --> TV4_PRE["TV4: Kết quả benchmark sơ bộ\n(uniform & power-law)"]
+
+    TV1_OPS --> CP2["CP2 (24/12): Core Features Complete\nĐủ 4 ops trên GUI, I/O quy mô lớn & benchmark sơ bộ"]
+    TV3_LG --> CP2
+    TV4_PRE --> CP2
+
+    CP2 --> CP3["CP3 (25/12): Feature Complete\nHoàn tất mọi P0 (bỏ MockCSR, full test suite,\nI/O + RAM evidence, benchmark 10k/100k/1M + dense-preferred)"]
+
+    CP3 --> BUF["Stabilization & Acceptance Buffer (26/12)\nSửa blocker, chạy lại test/benchmark, xác minh bằng chứng\n(KHÔNG thêm tính năng mới)"]
+    BUF --> FF["Feature Freeze (27/12)\nKhóa tính năng chính thức; chỉ sửa lỗi thiết yếu & docs"]
+    FF --> RC["Final RC (28/12)\nTích hợp cuối, clean-run, báo cáo, slides & rehearsal"]
+    RC --> DEMO["Presentation (29/12)\nThuyết trình & demo cuối kỳ"]
 ```
 
 ---
@@ -175,14 +206,23 @@ flowchart TD
 
 ## 7. Lịch trình thực hiện: 18/12 – 29/12/2026
 
-| Ngày | Mốc | Mục tiêu chính | Sản phẩm bàn giao theo thành viên |
+> **Quy ước deadline:** `20:00 (GMT+7)` mỗi ngày, trừ khi có thông báo khác.
+> **Điều chỉnh tiến độ:** Đẩy **CP3 – Feature Complete** lên **25/12** để dành riêng **26/12** làm ngày đệm ổn định & nghiệm thu (không thêm tính năng mới), giữ nguyên **Feature Freeze 27/12**, **Final RC 28/12** và **Presentation 29/12**.
+
+| Ngày | Mốc | Kết quả bắt buộc (Required outcome) | Sản phẩm bàn giao theo thành viên |
 |---|---|---|---|
-| **18–20/12** | **CP0** | Chốt baseline, tạo nhánh `week2-integration`, đạt GUI vertical slice đầu tiên | **TV5:** Tạo `week2-integration` từ `main`. **TV1:** Mốc 1 — nạp CSV thật → `CSRMatrix` → Nonzero Map cơ bản. **TV3:** Tạo fixture demo `2×3`, đo RAM pipeline `read_coo()` → `from_coo()` và soạn **bản đặc tả thiết kế I/O ngắn**. **TV4:** Khung script sinh ma trận uniform/power-law và công cụ đo peak process RSS. **TV2:** Audit test suite & chốt ranh giới test state GUI với TV1. |
-| **21–23/12** | **CP1–CP2** | Tích hợp GUI chạy đủ 4 phép toán thật + I/O đĩa cơ bản | **TV1:** Mốc 2 — nối `get`, `row_sum`, `matvec`, `transpose`, gỡ `MockCSR`, thêm COO text editor đơn giản & nhập vector. **TV3:** Triển khai I/O đĩa theo bản đặc tả đã chốt + test round-trip nhỏ/vừa. **TV4:** Chạy benchmark mốc 10k & 100k NNZ + dense-preferred workload. **TV2:** Test tích hợp I/O mới & test headless cho state GUI. **TV5:** Review các PR CP1–CP2 theo contract. |
-| **24–26/12** | **CP3** | Hoàn tất kiểm thử quy mô lớn (100k×1M), benchmark đầy đủ và bằng chứng RAM | **TV1:** Mốc 3 — hoàn thiện state (`transpose`, `Reset`, lỗi), `Complete`/`Partial`/`Disabled`, hiển thị bằng chứng Dense/Sparse, kiểm chứng độc lập tối giản cho ma trận nhỏ & bằng chứng RAM. **TV3 + TV4:** Chạy kiểm chứng I/O 100k hàng / 1M NNZ, đo peak process RSS thực tế so với RAM budget. **TV4:** Hoàn tất benchmark 10k / 100k / 1M NNZ + xuất CSV/JSON & báo cáo tách rõ 4 chỉ số bộ nhớ. **TV2:** Phủ đủ ca biên, failure & stale-result prevention. **TV5:** Review CP3 & cập nhật bảng tiến độ rubric. |
-| **27/12** | **Feature Freeze** | Dừng thêm tính năng mới; chỉ sửa lỗi thiết yếu (P0/P1) | Toàn nhóm khóa tính năng; sửa bug tích hợp/I/O/GUI phát hiện ở CP3; TV2 & TV5 chạy full regression suite. |
-| **28/12** | **Final RC** | Chốt bản ứng viên phát hành, đồng bộ tài liệu & diễn tập | Cập nhật `README.md`, `src/gui/README.md`, `reports/algo_analysis.md` theo số liệu thật; chạy thử demo `2×3` & file lớn; tổng duyệt thuyết trình (mỗi thành viên tự giải thích phần mình). |
-| **29/12** | **Presentation** | Thuyết trình & demo cuối kỳ | Trình bày kiến trúc, demo trực tiếp Workbench, trình bày số liệu benchmark/RAM và trả lời câu hỏi kỹ thuật. |
+| **18/12 (T6)** | **Task confirmation** | Chốt phân công, nhánh Git và danh mục bàn giao. | **TV5:** Tạo nhánh `week2-integration` từ `main` và xác nhận trách nhiệm từng thành viên. Toàn nhóm xác nhận phạm vi đầu việc Tuần 2. |
+| **19/12 (T7)** | **Design & audit submission** | Hoàn tất mockup GUI, test audit, bản nháp thiết kế I/O và thiết kế benchmark. | **TV1:** Nộp static HTML GUI mockup (`docs/ui_reference/workbench_mockup.html`). **TV2:** Nộp audit bộ test hiện có & khoảng trống coverage. **TV3:** Nộp bản nháp thiết kế I/O (định dạng, metadata, dtypes, read/write interface) & đo RAM pipeline hiện tại. **TV4:** Chuẩn bị thiết kế benchmark. |
+| **20/12 (CN)** | **CP0 – Design Freeze** | Chốt giao diện tích hợp, bố cục GUI, đề xuất định dạng I/O và phương pháp benchmark. | **TV1:** Chốt bố cục GUI & cách gọi Core/IO thật *(chưa yêu cầu vertical slice ở CP0)*. **TV3:** Chốt định dạng & giao diện I/O với TV1, TV4 (kèm fixture demo `2×3`). **TV4:** Chốt thiết kế benchmark, workloads, metrics & kích thước đo. **TV5:** Review & duyệt các quyết định thiết kế/giao diện tại CP0. |
+| **21/12 (T2)** | **Implementation checkpoint 1** | Nộp các PR triển khai đầu tiên. | **TV2:** Nộp PR test đầu tiên cho các ca Core/IO quan trọng, invalid inputs & edge cases. **TV1, TV3, TV4:** Mở các PR triển khai đầu tiên hướng tới CP1. |
+| **22/12 (T3)** | **CP1 – First Working Slice** | Demo luồng `Input → CSR → Operation → Result`; I/O round-trip cơ bản cho ma trận nhỏ hoạt động. | **TV1:** Demo vertical slice hoạt động đầu tiên (nạp/nhập ma trận nhỏ → `CSRMatrix` → kết quả phép toán thật). **TV3:** Hoàn thiện save/load cơ bản & demo round-trip ma trận nhỏ. **TV4:** Hoàn thiện script/khung benchmark & demo trên workload nhỏ. **TV5:** Review vertical slice và nhận diện các integration blockers. |
+| **23/12 (T4)** | **Integration checkpoint** | Tích hợp các thành phần và xử lý xung đột giao diện. | **TV2:** Hoàn thiện integration tests và kiểm chứng độc lập bằng `DenseReference` cho ma trận nhỏ. **TV5:** Hoàn tất review Integration Checkpoint, gán chủ sở hữu & deadline cho từng blocker. **TV1, TV3, TV4:** Phối hợp xử lý xung đột giao diện. |
+| **24/12 (T5)** | **CP2 – Core Features Complete** | Đủ 4 phép toán CSR tích hợp trên GUI, I/O cơ bản/quy mô lớn và benchmark sơ bộ. | **TV1:** Tích hợp đủ `get`, `row_sum`, `matvec`, `transpose`, nhập vector, Nonzero Map & thống kê cơ bản. **TV3:** Demo I/O quy mô lớn với $\ge 100{,}000$ hàng và $1{,}000{,}000$ NNZ. **TV4:** Nộp kết quả benchmark sơ bộ cho uniform & power-law. |
+| **25/12 (T6)** | **CP3 – Feature Complete** | Hoàn tất toàn bộ yêu cầu P0 kèm đầy đủ bằng chứng test và benchmark. | **TV1:** Bỏ `MockCSR` khỏi luồng chính; hoàn thiện backend thật, validation, states, Dense vs. Sparse & kiểm chứng nhỏ. **TV2:** Hoàn thiện bộ test bắt buộc (ma trận rỗng, hàng rỗng, duplicate, zero cancellation, invalid indices, sai dimension, GUI state). **TV3:** Hoàn thiện I/O, xác minh round-trip & bằng chứng RAM, chốt giao diện. **TV4:** Hoàn tất benchmark 10k, 100k, 1M NNZ (uniform, power-law & $\ge 1$ dense-preferred). **TV5:** Nghiệm thu P0 cuối cùng, ghi nhận đạt/chưa đạt. |
+| **26/12 (T7)** | **Stabilization & Acceptance Buffer** | Xử lý các blocker còn lại, xác minh kết quả, chạy lại test & benchmark. **Không thêm tính năng mới.** | **TV1:** Sửa lỗi GUI, xác minh tích hợp, chốt luồng demo (không thêm UI feature). **TV2:** Nộp kết quả test cuối, giới hạn đã biết & chạy lại regression. **TV3:** Sửa lỗi còn lại, xác minh bằng chứng & đóng băng giao diện I/O. **TV4:** Xác minh tái lập, chốt bảng/biểu đồ/báo cáo & hỗ trợ TV3 đo peak RSS nếu cần. **TV5:** Xác minh xử lý blocker & trạng thái regression. |
+| **27/12 (CN)** | **Feature Freeze** | Khóa tính năng chính thức; chỉ sửa lỗi thiết yếu, chạy regression và hiệu chỉnh tài liệu. | **TV5:** Thực thi Feature Freeze chính thức. Toàn nhóm chỉ sửa bug P0/P1 thiết yếu, chạy lại regression suite và soát tài liệu. |
+| **28/12 (T2)** | **Final Release Candidate** | Tích hợp cuối, kiểm chứng clean-run, hoàn thiện báo cáo, slides và diễn tập. | **TV5:** Xác minh Final RC, báo cáo, slides & luồng thuyết trình. Toàn nhóm cập nhật `README.md`, `src/gui/README.md`, `reports/algo_analysis.md` theo số liệu thật, chạy thử demo `2×3` & file lớn, tổng duyệt (rehearsal). |
+| **29/12 (T3)** | **Presentation** | Thuyết trình và demo sản phẩm cuối kỳ. | Toàn nhóm trình bày kiến trúc, demo trực tiếp Workbench, trình bày số liệu benchmark/RAM và trả lời câu hỏi kỹ thuật (mỗi thành viên tự giải thích phần code mình phụ trách). |
 
 ---
 
@@ -216,10 +256,10 @@ flowchart TD
 
 | Rủi ro | Ảnh hưởng | Biện pháp giảm thiểu |
 |---|---|---|
-| 1M NNZ gây tràn RAM hoặc quá chậm khi tạo list tuple Python trong `read_coo()` / `conversion.py` | Không đạt yêu cầu 100k×1M hoặc vượt RAM budget | TV3 + TV4 đo sớm ở CP0–CP2 (18–23/12) thay vì đợi đến 26/12; TV3 chốt định dạng on-disk CSR phù hợp trong bản đặc tả thiết kế I/O sau khi kiểm tra tương thích repository và hành vi RAM. |
-| TV1 bị kẹt ở phần thiết kế giao diện làm trễ tích hợp 4 phép toán | Trễ CP1–CP2 | Bắt buộc giao vertical slice đơn giản ở CP0 (20/12) trước khi trau chuốt giao diện; giữ code Tkinter đơn giản, dễ hiểu. |
+| 1M NNZ gây tràn RAM hoặc quá chậm khi tạo list tuple Python trong `read_coo()` / `conversion.py` | Không đạt yêu cầu 100k×1M hoặc vượt RAM budget | TV3 + TV4 đo sớm từ CP0–CP2 (18–24/12) thay vì đợi đến CP3 (25/12); TV3 chốt định dạng on-disk CSR phù hợp trong bản thiết kế I/O ở CP0 (20/12) sau khi kiểm tra tương thích repository và hành vi RAM. |
+| TV1 bị kẹt ở phần thiết kế giao diện làm trễ tích hợp 4 phép toán | Trễ CP1–CP2 | Chốt mockup và bố cục ở CP0 (19–20/12), bắt buộc giao vertical slice đơn giản chạy thật tại **CP1 (22/12)** trước khi trau chuốt giao diện; giữ code Tkinter đơn giản, dễ hiểu. |
 | Vẽ Nonzero Map trên ma trận lớn làm treo Tkinter | Hỏng trải nghiệm demo | Áp dụng nghiêm trạng thái `Complete` / `Partial` / `Disabled` từ `docs/INTEGRATION_CONTRACT.md`, không gọi `to_dense()`. |
-| Thời gian từ 18/12 đến 29/12 ngắn (11 ngày) | Dồn việc cuối kỳ | Chạy song song GUI (TV1), Test (TV2), Large-scale I/O (TV3), Benchmark (TV4) ngay từ CP0; khóa tính năng ngày 27/12. |
+| Thời gian từ 18/12 đến 29/12 ngắn (11 ngày) | Dồn việc cuối kỳ | Chạy song song GUI (TV1), Test (TV2), Large-scale I/O (TV3), Benchmark (TV4) ngay từ CP0; đẩy **CP3 – Feature Complete** lên **25/12**, dành riêng **26/12** làm ngày đệm ổn định & nghiệm thu (không thêm tính năng mới) trước **Feature Freeze 27/12**. |
 
 ---
 
