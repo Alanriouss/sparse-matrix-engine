@@ -10,6 +10,11 @@ Desktop.ini
 .vscode/
 *.iml
 
+# AI agent & session handoff files
+AGENTS.md
+docs/PROJECT_CONTEXT.md
+docs/*HANDOFF*.md
+
 # Python bytecode & caches
 __pycache__/
 *.py[cod]
