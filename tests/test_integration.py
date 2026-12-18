@@ -1,13 +1,18 @@
-"""Kiểm thử tích hợp toàn luồng lõi: COO -> CSRMatrix.from_coo() -> get / row_sum / matvec / transpose."""
+"""Kiểm thử tích hợp toàn luồng lõi: IO (read_coo) -> COO -> CSRMatrix.from_coo() -> ops."""
+from pathlib import Path
+
 import numpy as np
 
 from src.core import CSRMatrix
+from src.io.reader import read_coo
 from tests.reference_dense import (
     ATOL,
     RTOL,
     DenseReference,
     random_entries_with_duplicates,
 )
+
+SAMPLE_DIR = Path(__file__).resolve().parent.parent / "data" / "sample"
 
 
 def _assert_full_pipeline_matches_oracle(n_rows, n_cols, entries, x, w):
@@ -81,3 +86,66 @@ def test_randomized_end_to_end_pipeline_matches_dense_reference():
         x = rng.uniform(-4.0, 4.0, size=n_cols)
         w = rng.uniform(-4.0, 4.0, size=n_rows)
         _assert_full_pipeline_matches_oracle(n_rows, n_cols, entries, x, w)
+
+
+def test_io_to_core_sample_team_matrix():
+    coo = read_coo(SAMPLE_DIR / "team_matrix.csv")
+    A = CSRMatrix.from_coo(coo.n_rows, coo.n_cols, coo.entries)
+
+    assert A.shape == (3, 4)
+    assert A.nnz == 3
+    assert A.get(0, 2) == 5.0
+    assert A.get(0, 0) == 0.0
+    assert A.get(2, 3) == 7.0
+    assert [A.row_sum(i) for i in range(3)] == [5.0, 0.0, 9.0]
+    np.testing.assert_allclose(A.matvec([1, 2, 3, 4]), [15.0, 0.0, 30.0], rtol=RTOL, atol=ATOL)
+
+    AT = A.transpose()
+    assert AT.shape == (4, 3)
+    assert AT.nnz == 3
+    assert AT.get(2, 0) == 5.0
+    assert AT.get(3, 2) == 7.0
+    assert AT.transpose() == A
+
+
+def test_io_to_core_duplicates_and_explicit_zero():
+    coo = read_coo(SAMPLE_DIR / "special_cases.csv")
+    assert len(coo.entries) == 4  # TV3 giữ nguyên duplicate và explicit zero
+
+    A = CSRMatrix.from_coo(coo.n_rows, coo.n_cols, coo.entries)
+    assert A.shape == (4, 3)
+    assert A.nnz == 2  # (2, 1) gộp 5 + 4 = 9; (1, 0, 0) bị loại
+    assert A.get(2, 1) == 9.0
+    assert A.get(0, 2) == 3.0
+    assert A.get(1, 0) == 0.0
+    assert A.row_sum(1) == 0.0
+    assert A.row_sum(2) == 9.0
+    np.testing.assert_allclose(
+        A.matvec([1.0, 2.0, 3.0]), [9.0, 0.0, 18.0, 0.0], rtol=RTOL, atol=ATOL
+    )
+
+    AT = A.transpose()
+    assert AT.shape == (3, 4)
+    assert AT.nnz == 2
+    assert AT.get(1, 2) == 9.0
+    assert AT.get(2, 0) == 3.0
+    assert AT.transpose() == A
+
+
+def test_io_to_core_empty_matrix():
+    coo = read_coo(SAMPLE_DIR / "empty_matrix.csv")
+    A = CSRMatrix.from_coo(coo.n_rows, coo.n_cols, coo.entries)
+
+    assert A.shape == (4, 4)
+    assert A.nnz == 0
+    assert A.get(0, 0) == 0.0
+    assert A.get(3, 3) == 0.0
+    assert A.row_sum(0) == 0.0
+    np.testing.assert_allclose(
+        A.matvec([1.0, 2.0, 3.0, 4.0]), [0.0, 0.0, 0.0, 0.0], rtol=RTOL, atol=ATOL
+    )
+
+    AT = A.transpose()
+    assert AT.shape == (4, 4)
+    assert AT.nnz == 0
+    assert AT == A

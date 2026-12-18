@@ -8,8 +8,8 @@ Run test: python -m pytest -v tests/test_operations_prototype.py
 | Dtypes | `row_ptr`, `col_idx`: `int64` · `values`: `float64` |
 | Duplicate coordinates | values are **added**; a sum equal to exactly `0` is **removed** |
 | Missing element | `get` returns `0` |
-| Invalid index (negative or `>=` size) in `get` / `row_sum` | `IndexError` |
-| Invalid dimensions, out-of-range entry, `NaN`/`inf`/`-inf`, wrong `x` length | `ValueError` |
+| Invalid index (negative, `>=` size, or `bool`/non-int) in `get` / `row_sum`; out-of-range integer COO coordinate | `IndexError` |
+| Invalid dimensions (`< 1` or `bool`/non-int), non-integer COO index, `NaN`/`inf`/`-inf`, wrong `x` length | `ValueError` |
 | Float comparison | `np.allclose` / `math.isclose`, `rtol=1e-9`, `atol=1e-12` |
 
 ## Hand-calculation formulas
@@ -212,7 +212,7 @@ Merge: `(0,0) = 0` → removed; `(2,2) = 0` → removed; `(1,1) = 3`; `(2,0) = 4
 | `get(-1,0)`, `get(0,-1)`, `get(3,0)`, `get(0,4)`, `get(3,4)` | `IndexError` |
 | `row_sum(-1)`, `row_sum(3)` | `IndexError` |
 | `from_coo(0,3,[])`, `from_coo(3,0,[])`, `from_coo(-1,3,[])` | `ValueError` |
-| `from_coo(3,4,[(3,0,1.0)])`, `[(0,4,1.0)]`, `[(-1,0,1.0)]` (index out of range) | `ValueError` |
+| `from_coo(3,4,[(3,0,1.0)])`, `[(0,4,1.0)]`, `[(-1,0,1.0)]` (index out of range) | `IndexError` |
 | `from_coo(3,4,[(0,0,nan)])`, `[(0,0,inf)]`, `[(0,0,-inf)]` | `ValueError` |
 | `matvec([])`, `matvec([1,2,3])`, `matvec([1,2,3,4,5])` (need length 4) | `ValueError` |
 

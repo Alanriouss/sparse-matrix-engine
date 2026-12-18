@@ -12,6 +12,8 @@ ATOL: float = 1e-12
 """=============== Các hàm CHECK ==============="""
 """Kiểm tra một kích thước ma trận: phải là số nguyên > 0, ngược lại ValueError."""
 def _check_dimension(name: str, value: object) -> int:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be an integer, received {value!r}")
     try:
         as_int = operator.index(value)
     except TypeError as exc:
@@ -23,7 +25,8 @@ def _check_dimension(name: str, value: object) -> int:
 
 """Kiểm tra số index 0 <= value < bound, ngược lại IndexError."""
 def _check_index(name: str, value: object, bound: int) -> int:
-
+    if isinstance(value, (bool, np.bool_)):
+        raise IndexError(f"{name} must be an integer, received {value!r}")
     try:
         as_int = operator.index(value)
     except TypeError as exc:
@@ -82,6 +85,10 @@ class DenseReference:
                 raise ValueError(
                     f"entries[{position}] must be a triple (row, col, value), received {entry!r}"
                 ) from exc
+            if isinstance(row, (bool, np.bool_)) or isinstance(col, (bool, np.bool_)):
+                raise ValueError(
+                    f"entries[{position}]: coordinates must be integers, received ({row!r}, {col!r})"
+                )
             try:
                 row_i = operator.index(row)
                 col_i = operator.index(col)
@@ -90,9 +97,9 @@ class DenseReference:
                     f"entries[{position}]: coordinates must be integers, received ({row!r}, {col!r})"
                 ) from exc
             if row_i < 0 or row_i >= rows:
-                raise ValueError(f"entries[{position}]: row={row_i} outside [0, {rows})")
+                raise IndexError(f"entries[{position}]: row={row_i} outside [0, {rows})")
             if col_i < 0 or col_i >= cols:
-                raise ValueError(f"entries[{position}]: col={col_i} outside [0, {cols})")
+                raise IndexError(f"entries[{position}]: col={col_i} outside [0, {cols})")
             value_f = _to_finite_float(value, f"entries[{position}]")
             with np.errstate(over="ignore"):
                 data[row_i, col_i] += value_f
