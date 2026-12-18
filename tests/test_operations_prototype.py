@@ -140,16 +140,29 @@ def check_dense_reference(c):
 def check_error_rules(make, get, row_sum, matvec):
     """Exception rules on the 3x4 shared sample."""
     obj = make(3, 4, SHARED["entries"])
-    for i, j in [(-1, 0), (0, -1), (3, 0), (0, 4), (3, 4)]:
+    for i, j in [(-1, 0), (0, -1), (3, 0), (0, 4), (3, 4), (True, 0), (0, False)]:
         with pytest.raises(IndexError):
             get(obj, i, j)
-    for i in (-1, 3):
+    for i in (-1, 3, True, False):
         with pytest.raises(IndexError):
             row_sum(obj, i)
-    for n_rows, n_cols in [(0, 3), (3, 0), (-1, 3)]:
+    for n_rows, n_cols in [(0, 3), (3, 0), (-1, 3), (True, 3), (3, False)]:
         with pytest.raises(ValueError):
             make(n_rows, n_cols, [])
-    for bad_entry in [(3, 0, 1.0), (0, 4, 1.0), (-1, 0, 1.0), (0, 0, NAN), (0, 0, INF), (0, 0, -INF)]:
+    for bad_coord in [(3, 0, 1.0), (0, 4, 1.0), (-1, 0, 1.0)]:
+        with pytest.raises(IndexError):
+            make(3, 4, [bad_coord])
+    for bad_entry in [
+        (True, 0, 1.0),
+        (0, False, 1.0),
+        (0, 0, True),
+        (0, 0, False),
+        (0, 0, np.bool_(True)),
+        (0, 0, np.bool_(False)),
+        (0, 0, NAN),
+        (0, 0, INF),
+        (0, 0, -INF),
+    ]:
         with pytest.raises(ValueError):
             make(3, 4, [bad_entry])
     for bad_len in (0, 3, 5):

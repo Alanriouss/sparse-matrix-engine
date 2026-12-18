@@ -1,5 +1,7 @@
 # Sparse Matrix Computation Engine
 
+> **Historical document — Week 1 task allocation. Not the current task assignment.**
+
 ## Week 1 – Task Allocation
 
 **Phase:** Preparation & Initial Prototype  

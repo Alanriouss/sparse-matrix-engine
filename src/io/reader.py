@@ -80,9 +80,9 @@ def read_coo(path):
                     )
                 n_rows = _parse_int(fields[0], "n_rows", line_no)
                 n_cols = _parse_int(fields[1], "n_cols", line_no)
-                if n_rows < 0 or n_cols < 0:
+                if n_rows < 1 or n_cols < 1:
                     raise ValueError(
-                        f"Line {line_no}: dimensions must be non-negative, "
+                        f"Line {line_no}: dimensions must be >= 1, "
                         f"got {n_rows},{n_cols}"
                     )
                 continue

@@ -1,45 +1,57 @@
 # Algorithm Analysis – `matvec` and `transpose` (Week 1)
 
+> **Status:** `DRAFT — Week 1 Algorithm Analysis`
+> Tài liệu phân tích kỹ thuật cấp thành viên (TV5), **không phải** quy ước chuẩn toàn dự án (xem `MATRIX_CONVENTIONS.md` cho quy ước chung). Có thể được cập nhật trong Week 2 khi tích hợp và hoàn thiện chi tiết.
+
 Notation: `n_rows`, `n_cols`, `nnz` = number of stored nonzeros.
 
 ## 1. `matvec(A, x)` – CSR SpMV
 
-For each row `i`, iterate over `k ∈ [row_ptr[i], row_ptr[i+1])` and accumulate
-`values[k] * x[col_idx[k]]`. Zero entries are never touched because they are
-not stored.
+Implemented in `CSRMatrix.matvec()` (`src/core/csr.py`) using `check_vector_1d()` (`src/core/_validation.py`).
 
-| Metric | Bound |
+1. **Input validation (`check_vector_1d`):** checks 1D shape, rejects `bool` / non-numeric dtypes, verifies `len(x) == n_cols`, creates a `float64` copy (`vec`) so the caller's vector is never mutated, and checks `np.all(np.isfinite(vec))`. Scanning and copying all `n_cols` entries takes **O(n_cols)** time and **O(n_cols)** auxiliary space.
+2. **CSR computation kernel:** for each row `i`, iterate over `k ∈ [row_ptr[i], row_ptr[i+1])` and accumulate `values[k] * vec[col_idx[k]]` (with `math.isfinite(acc)` overflow check). Zero entries are never touched because they are not stored.
+
+| Scope / Metric | Bound |
 |---|---|
-| Time  | **O(nnz + n_rows)** |
-| Extra space (excluding `y`) | **O(1)** |
-| Output `y` space | O(n_rows) |
+| **CSR computation kernel** (after validation) — Time | **O(nnz + n_rows)** |
+| **CSR computation kernel** — Auxiliary space (excluding `vec`, `y`) | **O(1)** |
+| **Complete public `matvec()` call** — Time | **O(n_cols + nnz + n_rows)** |
+| **Complete public `matvec()` call** — Auxiliary space (normalized `vec` copy) | **O(n_cols)** |
+| **Complete public `matvec()` call** — Output `y` space | **O(n_rows)** |
+| **Complete public `matvec()` call** — Total extra space | **O(n_cols + n_rows)** |
 
 Comparison with dense: dense SpMV is O(n_rows · n_cols). For sparse matrices
-(`nnz ≪ n_rows · n_cols`) CSR matvec is asymptotically much faster and
-requires much less memory.
+(`nnz ≪ n_rows · n_cols`) CSR `matvec` is asymptotically much faster and
+requires much less memory, even including the O(n_cols) vector validation pass.
 
-Dimension check: `len(x) != n_cols` raises `ValueError` before any work.
+Dimension check: `len(x) != n_cols` raises `ValueError` before any CSR work.
 
 ## 2. `transpose(A)` – CSR → CSR
 
-Classic two-pass transpose:
+Classic two-pass transpose (implemented in `CSRMatrix.transpose()` in `src/core/csr.py`):
 
-1. **Count pass** – walk `col_idx`, increment `row_counts[j]` for each `j`.
-   Time O(nnz). Build `row_ptr_T` with a prefix sum in O(n_cols).
-2. **Scatter pass** – walk `A` in row-major order; for each entry `(i, j, v)`
-   write `i` and `v` into the next free slot of row `j` of `A^T`
-   (tracked by a `cursor` array). Time O(nnz).
+1. **Count pass** – initialize `row_counts` of length `n_cols` in `O(n_cols)`, then walk
+   `col_idx` and increment `row_counts[j]` for each stored column `j` in `O(nnz)`.
+2. **Prefix sum** – build `row_ptr_t` (length `n_cols + 1`) from `row_counts` in `O(n_cols)`.
+3. **Scatter pass** – iterate over all `n_rows` rows of `A` in ascending order `i = 0..n_rows-1`,
+   and for each entry `(i, j, v)` in `[row_ptr[i], row_ptr[i+1])`, write `i` and `v` into the
+   next free slot of row `j` of `A^T` (tracked by `cursor`). Because the outer loop visits all
+   `n_rows` rows (including empty rows) and the inner loop processes all `nnz` entries, this
+   phase takes `O(n_rows + nnz)`.
 
 | Metric | Bound |
 |---|---|
-| Time  | **O(nnz + n_cols)** |
-| Extra space | **O(nnz + n_cols)** (result + cursor) |
+| Time | **O(n_rows + n_cols + nnz)** |
+| Auxiliary space (`row_counts`, `cursor`) | **O(n_cols)** |
+| Output CSR space (`row_ptr_t`, `col_idx_t`, `values_t`) | **O(n_cols + nnz)** |
+| Total space (auxiliary + output) | **O(n_cols + nnz)** |
 
 Why this preserves CSR invariants of `A^T`:
-- `row_ptr_T` starts at 0, ends at `nnz`, is non-decreasing (from prefix sum).
+- `row_ptr_t` starts at 0, ends at `nnz`, is non-decreasing (from prefix sum).
 - Within each row of `A^T` (i.e., each column of `A`), entries are written in
   increasing order of `i` because the scatter walk visits `A` in row-major
-  order, so `col_idx_T` is sorted per row.
+  order, so `col_idx_t` is strictly increasing per row.
 
 This avoids the O(n_rows · n_cols) dense-transpose cost.
 
@@ -50,19 +62,20 @@ Matrix `A` (`3×4`), `row_ptr=[0,1,1,3]`, `col_idx=[2,0,3]`, `values=[5,2,7]`,
 
 - `A x = [5·3, 0, 2·1 + 7·4] = [15, 0, 30]` ✓
 - `A^T` (`4×3`) is `row_ptr=[0,1,1,2,3]`, `col_idx=[2,0,2]`, `values=[2,5,7]` ✓
-- `(A^T)^T == A` ✓ (verified in `_self_check`)
+- `(A^T)^T == A` ✓ (verified in `tests/test_operations.py` and `tests/test_integration.py`)
 
 ## 4. Review checklist for TV4's CSR core
 
-To be filled in on the actual PR review, checking:
+Status legend: **Verified** (confirmed in current source and passing tests),
+**Not applicable**, **Deferred** (scheduled for Week 2), **Not verified**.
 
-- [ ] `row_ptr` length == `n_rows + 1`, starts at 0, ends at `nnz`, non-decreasing.
-- [ ] `col_idx` sorted within each row; `0 <= col_idx[k] < n_cols`.
-- [ ] `len(col_idx) == len(values) == nnz`.
-- [ ] Duplicate COO coordinates: values summed, zero sums dropped.
-- [ ] Unsorted COO input handled (sort before assembling).
-- [ ] Empty matrix (0×0) and all-zero-rows cases handled.
-- [ ] `get(i, j)` raises `IndexError` on out-of-range indices, returns `0`
-      for stored-nothing entries.
-- [ ] `row_sum(i)` works for empty rows (returns `0`).
-- [ ] `dtype`: `row_ptr`/`col_idx` are `int64`, `values` are `float64`.
+- [x] **Verified** — `row_ptr` length == `n_rows + 1`, starts at 0, ends at `nnz`, non-decreasing (`src/core/csr.py::_check_invariants`, `tests/test_csr_matrix.py`).
+- [x] **Verified** — `col_idx` strictly increasing within each row; `0 <= col_idx[k] < n_cols` (`src/core/csr.py::_check_invariants`, `tests/test_csr_matrix.py`).
+- [x] **Verified** — `len(col_idx) == len(values) == nnz` (`src/core/csr.py::_check_invariants`, `tests/test_csr_matrix.py`).
+- [x] **Verified** — Duplicate COO coordinates: values summed in input order, zero sums dropped, overflow rejected (`src/core/conversion.py::_aggregate_duplicates`, `tests/test_conversion.py`).
+- [x] **Verified** — Unsorted COO input handled via stable sort before assembling (`src/core/conversion.py::_sort_coo_entries`, `tests/test_conversion.py`).
+- [x] **Verified** — Empty matrix with valid positive dimensions (`n_rows >= 1`, `n_cols >= 1`, `nnz == 0`) and all-zero-rows cases handled; `0×0` / `0×n` / `m×0` rejected with `ValueError` (`src/core/_validation.py`, `src/io/reader.py`, `tests/test_conversion.py`, `tests/test_csr_matrix.py`, `tests/test_reader.py`).
+- [x] **Verified** — `get(i, j)` raises `IndexError` on out-of-range or non-integer/bool indices, returns `0.0` for missing entries (`src/core/csr.py::get`, `tests/test_csr_matrix.py`).
+- [x] **Verified** — `row_sum(i)` works for empty rows (returns `0.0`) and raises `IndexError` on invalid row indices (`src/core/csr.py::row_sum`, `tests/test_csr_matrix.py`).
+- [x] **Verified** — `dtype`: `row_ptr`/`col_idx` are `int64`, `values` are `float64` (`src/core/conversion.py`, `src/core/csr.py::_frozen_array`, `tests/test_conversion.py`, `tests/test_csr_matrix.py`).
+- [ ] **Deferred (Week 2)** — End-to-end GUI integration with `src/io/reader.py` and `CSRMatrix` (GUI currently runs Week 1 `MockCSR` prototype).

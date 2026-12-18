@@ -21,3 +21,4 @@ A Python-based Sparse Matrix Computation Engine.
 - benchmarks/: performance experiments
 - data/: sample and generated datasets
 - reports/: technical documentation
+- docs/: project documentation

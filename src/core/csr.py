@@ -10,10 +10,14 @@ Ví dụ:
      [0, 0, 0, 0],   ->   col_idx = [2, 0, 3]
      [2, 0, 0, 7]]        values  = [5, 2, 7]
 """
+import math
+
 import numpy as np
 
-from ._validation import check_dimension, check_index
+from ._validation import check_dimension, check_index, check_vector_1d, contains_bool
 from .conversion import coo_to_csr_arrays
+
+_INT64_MAX = np.iinfo(np.int64).max
 
 
 class CSRMatrix:
@@ -92,6 +96,61 @@ class CSRMatrix:
             total += self.values[k]
         return float(total)
 
+    def matvec(self, x):
+        """Nhân ma trận với vector y = A @ x trực tiếp trên CSR: O(n_rows + nnz)."""
+        vec = check_vector_1d(x, self.n_cols, "x")
+        result = np.zeros(self.n_rows, dtype=np.float64)
+        row_ptr = self.row_ptr
+        col_idx = self.col_idx
+        values = self.values
+
+        for i in range(self.n_rows):
+            acc = 0.0
+            row_start = int(row_ptr[i])
+            row_end = int(row_ptr[i + 1])
+            for k in range(row_start, row_end):
+                prod = float(values[k]) * float(vec[col_idx[k]])
+                acc += prod
+                if not math.isfinite(acc):
+                    raise ValueError(f"matvec overflow at row {i}")
+            result[i] = acc
+        return result
+
+    def transpose(self):
+        """Trả về ma trận chuyển vị A^T dạng CSR mới bằng thuật toán 2 lượt:
+        đếm theo cột -> prefix sum -> scatter. Độ phức tạp: O(n_rows + n_cols + nnz).
+        """
+        n_rows_t = self.n_cols
+        n_cols_t = self.n_rows
+        nnz = self.nnz
+
+        # Lượt 1: đếm số phần tử khác 0 trên mỗi cột của A (= mỗi hàng của A^T)
+        row_counts = np.zeros(n_rows_t, dtype=np.int64)
+        for col in self.col_idx:
+            row_counts[col] += 1
+
+        row_ptr_t = np.zeros(n_rows_t + 1, dtype=np.int64)
+        for j in range(n_rows_t):
+            row_ptr_t[j + 1] = row_ptr_t[j] + row_counts[j]
+
+        # Lượt 2: duyệt các hàng của A theo thứ tự tăng dần i = 0..n_rows-1 rồi scatter.
+        # Vì i tăng dần tự nhiên, col_idx trong mỗi hàng của A^T tự động tăng nghiêm ngặt.
+        col_idx_t = np.empty(nnz, dtype=np.int64)
+        values_t = np.empty(nnz, dtype=np.float64)
+        cursor = row_ptr_t[:-1].copy()
+
+        for i in range(self.n_rows):
+            row_start = int(self.row_ptr[i])
+            row_end = int(self.row_ptr[i + 1])
+            for k in range(row_start, row_end):
+                col = int(self.col_idx[k])
+                pos = int(cursor[col])
+                col_idx_t[pos] = i
+                values_t[pos] = self.values[k]
+                cursor[col] = pos + 1
+
+        return CSRMatrix(n_rows_t, n_cols_t, row_ptr_t, col_idx_t, values_t)
+
     def to_dense(self, max_cells=4_000_000):
         """Ma trận Dense, CHỈ dùng để hiển thị hoặc đối chiếu ở quy mô nhỏ.
 
@@ -141,14 +200,25 @@ class CSRMatrix:
 def _frozen_array(data, dtype, name):
     """Copy data thành mảng 1 chiều kiểu dtype, rồi khoá ghi.
 
-    Mảng index phải là số nguyên thật: ép [1.5] sang int64 sẽ âm thầm thành
-    [1], nên ta báo lỗi thay vì để dữ liệu sai lọt qua.
+    Kiểm tra số chiều và kiểu dữ liệu trước khi ép kiểu để chặn bool, chuỗi số,
+    số phức, mảng object và số nguyên uint64 tràn int64.
     """
+    is_ndarray = isinstance(data, np.ndarray)
     raw = np.asarray(data)
     if raw.ndim != 1:
         raise ValueError(f"{name} must be one-dimensional")
-    if dtype is np.int64 and raw.size and raw.dtype.kind not in "iu":
-        raise ValueError(f"{name} must contain integers")
+    if not is_ndarray and contains_bool(data):
+        raise ValueError(f"{name} must not contain bool values")
+
+    if dtype is np.int64:
+        if (is_ndarray or raw.size > 0) and raw.dtype.kind not in "iu":
+            raise ValueError(f"{name} must contain integers")
+        if raw.dtype.kind == "u" and raw.size > 0 and np.any(raw > _INT64_MAX):
+            raise ValueError(f"{name} contains integer outside int64 range")
+    else:
+        if (is_ndarray or raw.size > 0) and raw.dtype.kind not in "iuf":
+            raise ValueError(f"{name} must contain real numbers")
+
     array = np.array(raw, dtype=dtype)
     array.flags.writeable = False
     return array
