@@ -1,71 +1,118 @@
-"""Vẽ heatmap cho ma trận thưa bằng Matplotlib (không phụ thuộc tkinter)."""
 
-from __future__ import annotations
+"""Draw a sparse matrix directly from CSR data."""
 
 import matplotlib
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 
 
-def draw_heatmap(fig: Figure, dense, title="", highlight_cells=(), highlight_row=None):
-    """Xoá `fig` và vẽ heatmap của ma trận dense (list of list).
-
-    - Ô bằng 0 (ô không lưu trong CSR) tô xám nhạt.
-    - Ô khác 0 tô theo giá trị và ghi số trực tiếp lên ô.
-    - `highlight_cells` / `highlight_row` được viền xanh đậm để thấy operation tác động vào đâu.
-    """
-    import numpy as np  # NumPy nằm trong requirements.txt của dự án
+def draw_heatmap(
+    fig: Figure,
+    matrix,
+    title="",
+    highlight_cells=(),
+    highlight_row=None,
+    max_points=5000,
+):
+    """Draw nonzero entries without converting CSR to a dense matrix."""
 
     fig.clf()
     ax = fig.add_subplot(111)
 
-    a = np.array(dense, dtype=float)
-    n_rows, n_cols = a.shape
-    masked = np.ma.masked_where(a == 0, a)
+    n_rows, n_cols = matrix.shape
+    nnz = matrix.nnz
 
-    has_negative = bool((a < 0).any())
-    nonzero_abs = np.abs(a[a != 0])
-    vmax = float(nonzero_abs.max()) if nonzero_abs.size else 1.0
-    if has_negative:
-        cmap = matplotlib.colormaps["coolwarm"].copy()
-        vmin = -vmax
-    else:
-        cmap = matplotlib.colormaps["YlOrRd"].copy()
-        vmin = 0.0
-    cmap.set_bad("#eceff1")
+    # Avoid plotting too many points for large matrices.
+    if nnz > max_points:
+        ax.set_title(f"{title} (visualization disabled: {nnz} nonzeros)")
+        ax.set_xlabel("Column (j)")
+        ax.set_ylabel("Row (i)")
+        ax.text(
+            0.5, 0.5,
+            f"Too many nonzero entries to display.\nNNZ = {nnz}",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
+        fig.tight_layout()
+        return ax
 
-    im = ax.imshow(masked, cmap=cmap, vmin=vmin, vmax=vmax, aspect="equal")
+    rows = []
+    cols = []
+    values = []
 
-    # ghi giá trị lên các ô khác 0
-    for r in range(n_rows):
-        for c in range(n_cols):
-            if a[r, c] != 0:
-                dark = abs(a[r, c]) > 0.6 * vmax
-                ax.text(c, r, f"{a[r, c]:g}", ha="center", va="center",
-                        fontsize=11, fontweight="bold",
-                        color="white" if dark else "black")
+    # Read nonzero entries directly from CSR arrays.
+    for i in range(n_rows):
+        start = matrix.row_ptr[i]
+        end = matrix.row_ptr[i + 1]
 
-    # lưới ô
-    ax.set_xticks(range(n_cols))
-    ax.set_yticks(range(n_rows))
-    ax.set_xticks([x - 0.5 for x in range(n_cols + 1)], minor=True)
-    ax.set_yticks([y - 0.5 for y in range(n_rows + 1)], minor=True)
-    ax.grid(which="minor", color="white", linewidth=2)
-    ax.tick_params(which="minor", length=0)
-    ax.set_xlabel("cột (j)")
-    ax.set_ylabel("hàng (i)")
-    ax.set_title(f"{title}   [{n_rows} x {n_cols}]" if title else f"[{n_rows} x {n_cols}]",
-                 fontsize=11)
+        for k in range(start, end):
+            rows.append(i)
+            cols.append(int(matrix.col_idx[k]))
+            values.append(float(matrix.values[k]))
 
-    # highlight
-    for (r, c) in highlight_cells:
+    if values:
+        max_abs = max(abs(v) for v in values)
+        has_negative = any(v < 0 for v in values)
+
+        if has_negative:
+            cmap = matplotlib.colormaps["coolwarm"]
+            vmin, vmax = -max_abs, max_abs
+        else:
+            cmap = matplotlib.colormaps["YlOrRd"]
+            vmin, vmax = 0, max_abs
+
+        scatter = ax.scatter(
+            cols,
+            rows,
+            c=values,
+            cmap=cmap,
+            vmin=vmin,
+            vmax=vmax,
+            marker="s",
+            s=100,
+        )
+
+        for x, y, value in zip(cols, rows, values):
+            ax.text(
+                x, y, f"{value:g}",
+                ha="center",
+                va="center",
+                fontsize=9,
+            )
+
+        fig.colorbar(scatter, ax=ax, label="Value")
+
+    # Highlight selected cells.
+    for r, c in highlight_cells:
         if 0 <= r < n_rows and 0 <= c < n_cols:
-            ax.add_patch(Rectangle((c - 0.5, r - 0.5), 1, 1, fill=False,
-                                   edgecolor="#0d47a1", linewidth=3.5))
-    if highlight_row is not None and 0 <= highlight_row < n_rows:
-        ax.add_patch(Rectangle((-0.5, highlight_row - 0.5), n_cols, 1, fill=False,
-                               edgecolor="#0d47a1", linewidth=3.5))
+            ax.add_patch(
+                Rectangle(
+                    (c - 0.5, r - 0.5),
+                    1, 1,
+                    fill=False,
+                    edgecolor="#0d47a1",
+                    linewidth=2,
+                )
+            )
 
-    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="giá trị")
+    # Highlight selected row.
+    if highlight_row is not None and 0 <= highlight_row < n_rows:
+        ax.add_patch(
+            Rectangle(
+                (-0.5, highlight_row - 0.5),
+                n_cols, 1,
+                fill=False,
+                edgecolor="#0d47a1",
+                linewidth=2,
+            )
+        )
+
+    ax.set_xlim(-0.5, n_cols - 0.5)
+    ax.set_ylim(n_rows - 0.5, -0.5)
+    ax.set_xlabel("Column (j)")
+    ax.set_ylabel("Row (i)")
+    ax.set_title(f"{title} [{n_rows} x {n_cols}]")
+
     fig.tight_layout()
     return ax
