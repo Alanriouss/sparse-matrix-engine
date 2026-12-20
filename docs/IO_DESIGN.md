@@ -96,4 +96,4 @@ Round-trip kiểm tra tường minh: `shape`, `nnz`, dtypes, `np.array_equal` ch
 2. Tên và chữ ký API: `save_csr(matrix, path)` / `load_csr(path)` trong `src/io/csr_io.py`; ngoại lệ như mục 4.
 3. Có làm `csr_storage_report` hay không, và ai sở hữu (TV3 hay TV1).
 4. Tên fixture `demo_2x3.csv`.
-5. Chia sẻ helper đo Peak RSS với TV4: dùng `benchmarks/io_baseline/measure_ram.py::get_peak_rss_bytes()` hay gộp vào module chung của TV4.
+5. Thống nhất với TV4 helper đo Peak RSS (get_peak_rss_bytes() hoặc /usr/bin/time -v trong subprocess).
