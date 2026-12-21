@@ -79,6 +79,10 @@ def generate_coo(kind, n_rows, n_cols, nnz, seed):
     return np.column_stack([rows, cols, vals])  # shape (nnz, 3)
 
 
+""" Hàm make_x: vector x dùng chung cho CSR, Dense và phép kiểm tra đúng sai (cùng seed thì cùng x) """
+def make_x(n, seed=42):
+    return np.random.default_rng(seed).uniform(0.5, 1.5, n)
+
 """----------------------------------------------------------------------------------------------------------"""
 
 """ Khối Kiểm Tra """
