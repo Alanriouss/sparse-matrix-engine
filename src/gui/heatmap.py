@@ -1,9 +1,17 @@
 
-"""Draw a sparse matrix directly from CSR data."""
+"""Draw a bounded Nonzero Map directly from CSR arrays."""
 
-import matplotlib
+import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
+
+
+DEFAULT_MAX_POINTS = 5000
+DEFAULT_MAX_ANNOTATIONS = 100
+
+ZERO_COLOR = "#E8EFF0"
+NONZERO_COLOR = "#087F83"
+HIGHLIGHT_COLOR = "#0D47A1"
 
 
 def draw_heatmap(
@@ -12,107 +20,134 @@ def draw_heatmap(
     title="",
     highlight_cells=(),
     highlight_row=None,
-    max_points=5000,
+    max_points=DEFAULT_MAX_POINTS,
+    max_annotations=DEFAULT_MAX_ANNOTATIONS,
 ):
-    """Draw nonzero entries without converting CSR to a dense matrix."""
+    """Draw a bounded binary Nonzero Map from CSR arrays.
 
-    fig.clf()
+    Small matrices show both zero and nonzero cells.
+    Large matrices show only nonzero positions.
+
+    max_annotations is retained for compatibility with existing GUI calls.
+    """
+    fig.clear()
     ax = fig.add_subplot(111)
 
     n_rows, n_cols = matrix.shape
     nnz = matrix.nnz
 
-    # Avoid plotting too many points for large matrices.
     if nnz > max_points:
-        ax.set_title(f"{title} (visualization disabled: {nnz} nonzeros)")
+        ax.set_title(f"{title} (visualization disabled)")
         ax.set_xlabel("Column (j)")
         ax.set_ylabel("Row (i)")
         ax.text(
-            0.5, 0.5,
-            f"Too many nonzero entries to display.\nNNZ = {nnz}",
+            0.5,
+            0.5,
+            f"Visualization disabled: NNZ exceeds {max_points:,}.\n"
+            f"Actual NNZ = {nnz:,}; plotted = 0.",
             ha="center",
             va="center",
             transform=ax.transAxes,
         )
         fig.tight_layout()
-        return ax
 
-    rows = []
-    cols = []
-    values = []
+        return {
+            "status": "Disabled",
+            "plotted_points": 0,
+            "annotated_points": 0,
+            "total_nnz": nnz,
+        }
 
-    # Read nonzero entries directly from CSR arrays.
-    for i in range(n_rows):
-        start = matrix.row_ptr[i]
-        end = matrix.row_ptr[i + 1]
+    # Recover row positions directly from CSR arrays.
+    positions = np.arange(nnz, dtype=np.int64)
+    rows = (
+        np.searchsorted(matrix.row_ptr, positions, side="right") - 1
+    )
+    cols = matrix.col_idx
 
-        for k in range(start, end):
-            rows.append(i)
-            cols.append(int(matrix.col_idx[k]))
-            values.append(float(matrix.values[k]))
+    total_cells = n_rows * n_cols
 
-    if values:
-        max_abs = max(abs(v) for v in values)
-        has_negative = any(v < 0 for v in values)
+    # Adjust marker size according to matrix dimensions.
+    if n_rows > 0 and n_cols > 0:
+        cell_width = fig.get_figwidth() * 72 / n_cols
+        cell_height = fig.get_figheight() * 72 / n_rows
 
-        if has_negative:
-            cmap = matplotlib.colormaps["coolwarm"]
-            vmin, vmax = -max_abs, max_abs
-        else:
-            cmap = matplotlib.colormaps["YlOrRd"]
-            vmin, vmax = 0, max_abs
+        marker_side = min(22, cell_width, cell_height) * 0.88
+        marker_size = marker_side ** 2
+    else:
+        marker_size = 55
 
-        scatter = ax.scatter(
-            cols,
-            rows,
-            c=values,
-            cmap=cmap,
-            vmin=vmin,
-            vmax=vmax,
+    # For small matrices, draw the complete grid.
+    # The grid is bounded by max_points to avoid dense visualization
+    # of large matrices.
+    if total_cells <= max_points and total_cells > 0:
+        grid_positions = np.arange(total_cells, dtype=np.int64)
+
+        grid_rows = grid_positions // n_cols
+        grid_cols = grid_positions % n_cols
+
+        ax.scatter(
+            grid_cols,
+            grid_rows,
+            color=ZERO_COLOR,
             marker="s",
-            s=100,
+            s=marker_size,
+	    edgecolors="white",
+            linewidths=0.5,
         )
 
-        for x, y, value in zip(cols, rows, values):
-            ax.text(
-                x, y, f"{value:g}",
-                ha="center",
-                va="center",
-                fontsize=9,
-            )
-
-        fig.colorbar(scatter, ax=ax, label="Value")
+    # Draw nonzero positions using one consistent color.
+    if nnz > 0:
+        ax.scatter(
+            cols,
+            rows,
+            color=NONZERO_COLOR,
+            marker="s",
+            s=marker_size,
+	    edgecolors="white",
+            linewidths=0.5,
+        )
 
     # Highlight selected cells.
-    for r, c in highlight_cells:
-        if 0 <= r < n_rows and 0 <= c < n_cols:
+    for row, col in highlight_cells:
+        if 0 <= row < n_rows and 0 <= col < n_cols:
             ax.add_patch(
                 Rectangle(
-                    (c - 0.5, r - 0.5),
-                    1, 1,
+                    (col - 0.5, row - 0.5),
+                    1,
+                    1,
                     fill=False,
-                    edgecolor="#0d47a1",
+                    edgecolor=HIGHLIGHT_COLOR,
                     linewidth=2,
                 )
             )
 
-    # Highlight selected row.
+    # Highlight a selected row.
     if highlight_row is not None and 0 <= highlight_row < n_rows:
         ax.add_patch(
             Rectangle(
                 (-0.5, highlight_row - 0.5),
-                n_cols, 1,
+                n_cols,
+                1,
                 fill=False,
-                edgecolor="#0d47a1",
+                edgecolor=HIGHLIGHT_COLOR,
                 linewidth=2,
             )
         )
 
-    ax.set_xlim(-0.5, n_cols - 0.5)
-    ax.set_ylim(n_rows - 0.5, -0.5)
+    ax.set_xlim(-0.5, max(n_cols - 0.5, 0.5))
+    ax.set_ylim(max(n_rows - 0.5, 0.5), -0.5)
+
     ax.set_xlabel("Column (j)")
     ax.set_ylabel("Row (i)")
     ax.set_title(f"{title} [{n_rows} x {n_cols}]")
+    ax.set_aspect("equal", adjustable="box")
 
     fig.tight_layout()
-    return ax
+
+    return {
+        "status": "Complete",
+        "plotted_points": nnz,
+        "annotated_points": 0,
+        "total_nnz": nnz,
+    }
