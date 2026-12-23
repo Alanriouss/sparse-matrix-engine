@@ -66,7 +66,7 @@ def generate_coo(kind, n_rows, n_cols, nnz, seed):
     # rút cho tới khi đủ sẽ dừng
     while keys.size < nnz:
         thieu = nnz - keys.size
-# Rút dư 50% vì một số ô sẽ trùng và bị loại. Số 1.5 không ảnh hưởng kết quả đúng hay sai:
+        # Rút dư 50% vì một số ô sẽ trùng và bị loại. Số 1.5 không ảnh hưởng kết quả đúng hay sai:
         # thiếu thì vòng while rút tiếp, nó chỉ giúp ít phải lặp lại. + 10 để ma trận rất nhỏ cũng có dư.
         m = int(thieu * 1.5) + 10
         r = _pick_rows(rng, kind, n_rows, m).astype(np.int64)   # hàng

@@ -1,7 +1,6 @@
 """Vẽ ba biểu đồ của báo cáo benchmark từ số đo đã có.
 
 Chạy từ thư mục gốc repo, sau khi đã chạy run_benchmarks.py:
-
     python3 benchmarks/plot_results.py
 
 File này CHỈ vẽ, không đo lại. Mọi con số lấy thẳng từ benchmarks/results/results.json,
