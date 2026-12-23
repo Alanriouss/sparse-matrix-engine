@@ -59,7 +59,7 @@ A.to_dense()                 # chỉ dùng để hiển thị/đối chiếu quy
 |---|---|
 | Kích thước `< 1` hoặc không phải số nguyên (`bool`, float, chuỗi, `None`) | `ValueError` |
 | COO entry sai cấu trúc, chứa `bool`/phi số, hoặc COO index không biểu diễn số nguyên hợp lệ (`2.5`, `NaN`, `inf`) | `ValueError` |
-| Value không hữu hạn (`NaN`, `±inf`) hoặc tổng duplicate / phép tính `matvec` tràn thành không hữu hạn | `ValueError` |
+| Value không hữu hạn (`NaN`, `±inf`) hoặc tổng duplicate / phép tính `row_sum`, `matvec` tràn thành không hữu hạn | `ValueError` |
 | CSR arrays vi phạm invariants, sai dtype/`bool`, hoặc vector `matvec` sai chiều/độ dài/kiểu/`NaN`/`inf` | `ValueError` |
 | COO coordinate nguyên nằm ngoài dimensions | `IndexError` |
 | `get()` / `row_sum()` nhận index không phải số nguyên (`bool`, `1.0`) hoặc nằm ngoài phạm vi | `IndexError` |

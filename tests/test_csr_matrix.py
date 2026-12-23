@@ -140,6 +140,18 @@ def test_row_sum_basic_empty_and_cancelling_rows():
     assert cancelling.row_sum(0) == 0.0
 
 
+@pytest.mark.parametrize("row", [
+    [1e308, 1e308],            # tổng vượt mức lớn nhất: inf
+    [-1e308, -1e308],          # -inf
+    [1e308, 1e308, -1e308],    # tràn giữa chừng, dù tổng thật vẫn hữu hạn
+])
+def test_row_sum_rejects_arithmetic_overflow(row):
+    A = CSRMatrix.from_coo(2, 3, [(1, j, value) for j, value in enumerate(row)])
+    with pytest.raises(ValueError, match="row_sum overflow at row 1"):
+        A.row_sum(1)
+    assert A.row_sum(0) == 0.0  # hàng khác vẫn dùng bình thường
+
+
 def test_get_and_row_sum_return_python_floats():
     A = make_sample()
     assert type(A.get(0, 2)) is float

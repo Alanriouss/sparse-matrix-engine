@@ -93,8 +93,12 @@ class CSRMatrix:
         i = check_index(i, self.n_rows, "row")
         total = 0.0
         for k in range(self.row_ptr[i], self.row_ptr[i + 1]):
-            total += self.values[k]
-        return float(total)
+            total += float(self.values[k])
+        # Số thực 64 bit chỉ tới khoảng 1.8e308, cộng vượt mức đó thì thành inf.
+        # Kiểm một lần ở cuối là đủ: đã thành inf thì cộng thêm gì cũng chỉ ra inf hoặc nan.
+        if not math.isfinite(total):
+            raise ValueError(f"row_sum overflow at row {i}")
+        return total
 
     def matvec(self, x):
         """Nhân ma trận với vector y = A @ x trực tiếp trên CSR: O(n_rows + nnz)."""
