@@ -1,6 +1,6 @@
 # RAM của phần đọc/ghi file quy mô lớn
 
-**Kết luận: cả quy trình cần tối đa 381 MiB, bằng 37% ngân sách 1 GiB. Khi đã cất sẵn `.npz`, mở lại chỉ cần 66 MiB.**
+**Kết luận: cả quy trình cần tối đa 431 MiB, bằng 42% ngân sách 1 GiB. Khi đã cất sẵn `.npz`, mở lại chỉ cần 82 MiB và 0,013 giây.**
 
 ## Đo cái gì
 
@@ -16,13 +16,15 @@ Mỗi lần đo là một tiến trình Python mới, mỗi công đoạn đo 5 
 
 ## Kết quả
 
-Linux x86_64, Python 3.13.18, NumPy 2.5.4 (cài bằng pip), đo 22/12/2026.
+Máy đo: macOS 26.7.3 (arm64), Python 3.13.5, NumPy 2.5.4, đo 23/12/2026.
 
 | Công đoạn | Đỉnh RSS cao nhất trong 5 lần (MiB) | Thấp nhất (MiB) | Thời gian trung vị (s) |
 |---|---|---|---|
-| `csv_to_coo` | 191,3 | 191,0 | 1,300 |
-| `csv_to_npz` | 381,3 | 381,0 | 3,095 |
-| `npz_to_csr` | 66,3 | 66,2 | 0,034 |
+| `csv_to_coo` | 192,8 | 192,8 | 0,745 |
+| `csv_to_npz` | 431,3 | 358,2 | 1,720 |
+| `npz_to_csr` | 81,5 | 81,3 | 0,013 |
+
+`csv_to_npz` dao động nhiều: 358,2 / 431,2 / 431,3 / 382,3 / 422,5 MiB. Báo cáo dùng số cao nhất, vì ngân sách phải đủ cho lần tệ nhất. Chưa kiểm chứng vì sao macOS dao động như vậy.
 
 Ma trận mở lại từ `.npz` giống hệt ma trận dựng từ CSV, từng phần tử một.
 
@@ -33,26 +35,15 @@ Ma trận mở lại từ `.npz` giống hệt ma trận dựng từ CSV, từng
 | `nnz` | 1.000.000 | Số phần tử khác 0 |
 | Phần chỉ mục | 8.800.008 byte (8,39 MiB) | `row_ptr` và `col_idx`: cái giá để nhớ vị trí |
 | Cả ba mảng CSR | 16.800.008 byte (16,02 MiB) | Riêng ma trận nặng bao nhiêu, ≈ 16,8 byte mỗi phần tử |
-| Đỉnh RSS | 381,3 MiB | Máy cần bao nhiêu RAM để dựng nó từ CSV |
+| Đỉnh RSS | 431,3 MiB | Máy cần bao nhiêu RAM để dựng nó từ CSV |
 
 Để so sánh: file `.npz` 16.801.812 byte, file CSV 31.168.396 byte, Dense lý thuyết 80.000.000.000 byte (74,51 GiB).
 
-## Đo độc lập trên Windows (Trần Như Phú)
-
-Đo bằng Peak Working Set, script cũ ở commit `4c8eb79`. Windows 11, RAM 3,7 GiB, Python 3.15.1, NumPy 2.5.4. Lúc đó chưa có `save_csr` và `load_csr`.
-
-| Công đoạn | Đỉnh cao nhất trong 5 lần (MiB) | Từng lần đo (MiB) |
-|---|---|---|
-| CSV → COO | 192,1 | 128,0 / 192,0 / 192,1 / 192,0 / 185,0 |
-| CSV → COO → CSR | 380,5 | 369,0 / 380,5 / 378,2 / 315,0 / 379,9 |
-
-Hai máy, hai hệ điều hành, hai cách đo mà đỉnh chỉ lệch nhau khoảng 1 MiB. Vài lần đo trên Windows thấp hẳn, khả năng do máy còn ít RAM trống nên Windows cắt bớt Working Set; chưa kiểm chứng.
-
 ## Nhận xét
 
-- **RAM tốn ở lúc dựng, không ở kết quả.** Đỉnh gấp khoảng 24 lần dung lượng ba mảng CSR.
+- **RAM tốn ở lúc dựng, không ở kết quả.** Đỉnh gấp khoảng 27 lần dung lượng ba mảng CSR.
 - **Phần nặng nhất của bước đọc là list bộ ba của Python.** `read_coo` đọc từng dòng nhưng giữ lại mọi bộ ba, nên RAM vẫn tăng theo số dòng.
-- **Chưa cần viết lại `read_coo`.** Đang dùng 37% ngân sách. Nếu sau này cần lớn hơn, hướng đi là đọc file hai lượt: lượt đầu chỉ đếm số phần tử mỗi hàng, lượt sau đặt thẳng vào mảng.
+- **Chưa cần viết lại `read_coo`.** Đang dùng 42% ngân sách. Nếu sau này cần lớn hơn, hướng đi là đọc file hai lượt: lượt đầu chỉ đếm số phần tử mỗi hàng, lượt sau đặt thẳng vào mảng.
 
 ## Chạy lại
 

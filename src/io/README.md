@@ -39,7 +39,7 @@ print(load_csr("data/generated/demo.npz") == A)   # True
 
 **Vì sao `read_coo` không gộp thẻ trùng, không bỏ số 0?** Quy tắc đó nằm ở `from_coo`. Để ở hai nơi thì sớm muộn hai nơi cũng lệch nhau.
 
-**Vì sao cất `.npz` mà không cất lại CSV?** CSV lưu số thành chữ, mở lại phải đổi chữ ra số, sắp và gộp lại từ đầu. `.npz` lưu thẳng các byte của mảng. Với 1 triệu phần tử: mở `.npz` mất 0,034 giây, còn đi từ CSV mất 3,1 giây.
+**Vì sao cất `.npz` mà không cất lại CSV?** CSV lưu số thành chữ, mở lại phải đổi chữ ra số, sắp và gộp lại từ đầu. `.npz` lưu thẳng các byte của mảng. Với 1 triệu phần tử: mở `.npz` mất 0,013 giây, còn đi từ CSV mất 1,7 giây (macOS, xem `reports/baseline_ram.md`).
 
 **Vì sao ghi file tạm rồi mới đổi tên?** Ghi đè trực tiếp mà bị ngắt giữa chừng thì mất cả bản cũ lẫn bản mới. Đổi tên là một thao tác duy nhất, nên lúc nào ở `path` cũng là một file trọn vẹn.
 

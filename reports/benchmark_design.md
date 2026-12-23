@@ -20,8 +20,8 @@ Hai phân bố độ chiếm hàng: **uniform** (mọi hàng gần bằng nhau) 
 | dense_preferred | uniform | 1.000 | 600.000 | 60% | CSR (~9,6 MB) lớn hơn Dense (8 MB): bằng chứng Dense thắng khi ma trận đặc |
 | uniform_100k | uniform | 10.000 | 100.000 | 0,1% | mốc giữa |
 | powerlaw_100k | power-law | 10.000 | 100.000 | 0,1% | mốc giữa |
-| uniform_1M | uniform | 100.000 | 1.000.000 | 0,01% | khớp mốc 100k hàng x 1M nnz của TV3 |
-| powerlaw_1M | power-law | 100.000 | 1.000.000 | 0,01% | khớp mốc 100k hàng x 1M nnz của TV3 |
+| uniform_1M | uniform | 100.000 | 1.000.000 | 0,01% | đúng mốc 100k hàng x 1M nnz mà đề yêu cầu |
+| powerlaw_1M | power-law | 100.000 | 1.000.000 | 0,01% | đúng mốc 100k hàng x 1M nnz mà đề yêu cầu |
 
 ### Cách sinh phân bố power-law
 Chỉ **hàng** bị lệch; **cột** luôn được chọn đều trong mọi ca.
@@ -67,7 +67,7 @@ Chỉ số bổ sung: `t_dense_matvec_*` và `t_dense_build_*` (Dense thật, ch
 ## 4. Phương pháp đo
 
 - **Phạm vi đo thời gian:** dữ liệu COO đã nằm sẵn trong RAM (mảng NumPy). Đo `from_coo` và `matvec` **riêng**, không cộng lại;
-  không tính thời gian sinh dữ liệu và đọc file. Pipeline thật (CSV, `read_coo()`, danh sách tuple, `from_coo`) là phần của TV3, ngoài phạm vi này.
+  không tính thời gian sinh dữ liệu và đọc file. Pipeline thật (CSV, `read_coo()`, danh sách tuple, `from_coo`) được đo riêng ở `baseline_ram.md`.
 - Seed cố định 42: cùng seed cho ra cùng ma trận, nên chạy lại tái lập được dữ liệu.
 - Mỗi số đo chạy 5 lần, báo median, min và max; chạy khởi động một ca nhỏ trước khi đo.
 - CSR và Dense mỗi phương pháp chạy trong **một tiến trình Python riêng** (`measure_case.py`), vì peak RSS là đỉnh của cả tiến trình
@@ -94,4 +94,4 @@ Chỉ số bổ sung: `t_dense_matvec_*` và `t_dense_build_*` (Dense thật, ch
   hoặc nhiễu (đặc biệt trên Linux) vì đỉnh RAM đã được đặt từ lúc khởi động.
 - `matvec` của Core là vòng lặp Python, còn Dense dùng NumPy tối ưu, nên ở ca nhỏ Dense nhanh hơn.
   Lợi thế chính của CSR là bộ nhớ, không phải tốc độ ở quy mô nhỏ.
-- Chưa làm: chỉ số phụ `tracemalloc`; đo I/O ma trận 100k x 1M (phần của TV3, TV4 chỉ hỗ trợ đo peak RSS).
+- Không dùng `tracemalloc`: nó chỉ đếm bộ nhớ cấp phát qua Python, bỏ qua phần của trình thông dịch và thư viện, nên peak RSS đủ và sát thực tế hơn. RAM của phần đọc/ghi file 100k x 1M nằm ở `baseline_ram.md`.

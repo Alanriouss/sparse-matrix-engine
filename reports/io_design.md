@@ -1,6 +1,6 @@
 # Thiết kế I/O on-disk CSR
 
-> Thiết kế: TV3 (Trần Như Phú). Triển khai: TV4 (anhdaden), tại `src/io/csr_store.py`, test tại `tests/test_csr_store.py`.
+> **Trạng thái:** đã cài đặt tại `src/io/csr_store.py`, test tại `tests/test_csr_store.py`. Phụ trách: TV4 (anhdaden).
 
 ## 1. Định dạng đĩa
 
@@ -57,11 +57,11 @@ def load_csr(path) -> CSRMatrix: ...
 
 `load_csr` đọc thẳng 3 mảng, **không đi qua `read_coo()` hay `from_coo()`**. Contract hiện có không bị đổi.
 
-## 5. Hành vi RAM kỳ vọng
+## 5. Hành vi RAM
 
 Dung lượng file ≈ CSR Array Storage + vài trăm byte metadata. Với 100k×1M: 16.800.008 bytes mảng, file thực tế khoảng 16.801.812 bytes.
 
-Kỳ vọng `load_csr`: đỉnh RAM ≈ nền Python + NumPy + **khoảng 2× CSR Array Storage**. Lúc gỡ gói có byte thô và ba mảng cùng tồn tại; lúc dựng thì byte thô đã bỏ, còn ba mảng và bản copy của `_frozen_array`. Đo thật: 66,3 MiB. Không có list tuple Python nên không có chi phí kiểu `COOData.entries`.
+Theo thiết kế, `load_csr` có đỉnh RAM ≈ nền Python + NumPy + **khoảng 2× CSR Array Storage**. Lúc gỡ gói có byte thô và ba mảng cùng tồn tại; lúc dựng thì byte thô đã bỏ, còn ba mảng và bản copy của `_frozen_array`. Đo thật trên macOS: 81,5 MiB, gồm khoảng 29 MiB nền, tức cao hơn thiết kế khoảng một lần dung lượng ba mảng. Có thể macOS chưa thu lại ngay vùng nhớ của byte thô; chưa kiểm chứng. Không có list tuple Python nên không có chi phí kiểu `COOData.entries`.
 
 Số đo thật và cách đo: `reports/baseline_ram.md`.
 

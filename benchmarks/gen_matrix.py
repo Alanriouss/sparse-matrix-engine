@@ -66,7 +66,9 @@ def generate_coo(kind, n_rows, n_cols, nnz, seed):
     # rút cho tới khi đủ sẽ dừng
     while keys.size < nnz:
         thieu = nnz - keys.size
-        m = int(thieu * 1.5) + 10  # sinh dư vì một số cặp sẽ trùng (công thức ngẫu nhiên theo cảm tính)
+# Rút dư 50% vì một số ô sẽ trùng và bị loại. Số 1.5 không ảnh hưởng kết quả đúng hay sai:
+        # thiếu thì vòng while rút tiếp, nó chỉ giúp ít phải lặp lại. + 10 để ma trận rất nhỏ cũng có dư.
+        m = int(thieu * 1.5) + 10
         r = _pick_rows(rng, kind, n_rows, m).astype(np.int64)   # hàng
         c = rng.integers(0, n_cols, m)  # cột
         keys = np.unique(np.concatenate([keys, r * n_cols + c])) # giá trị tương ứng (r,c) -> key
@@ -93,22 +95,3 @@ if __name__ == "__main__":
         dem_moi_hang = np.bincount(coo[:, 0].astype(np.int64), minlength=1000)
         print(f"{kind:9s} nnz={len(coo)}  hang_dong_nhat={dem_moi_hang.max()}"
               f"  so_hang_rong={(dem_moi_hang == 0).sum()}")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
