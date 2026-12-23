@@ -1,48 +1,63 @@
-# Báo cáo baseline RAM (TV3)
+# RAM của phần đọc/ghi file quy mô lớn
 
-## Workload
-- Ma trận 100.000 × 100.000, seed 42, không trùng tọa độ. NNZ yêu cầu 1.000.000; Actual NNZ đọc từ output của script: W1 `nnz=1000000`, W2 `entries=1000000`.
-- File: `data/generated/large_100k_1M.csv` (không commit)
+**Kết luận: cả quy trình cần tối đa 381 MiB, bằng 37% ngân sách 1 GiB. Khi đã cất sẵn `.npz`, mở lại chỉ cần 66 MiB.**
 
-## Lệnh tái lập (chạy từ thư mục gốc repo)
-    python benchmarks/gen_large.py
-    python -m benchmarks.measure_win w1
-    python -m benchmarks.measure_win w2
+## Đo cái gì
 
-## Môi trường
-- OS: Microsoft Windows 11 Home Single Language (10.0.26300)
-- RAM máy: 3,7 GiB; RAM trống trước khi đo: 0,44 GiB
-- Python: 3.15.1
-- NumPy: 2.5.4
-- Chạy trong terminal của VS Code (VS Code đang mở)
+Ma trận 100.000 × 100.000, 1.000.000 phần tử khác 0, phân bố đều, seed 42, không trùng tọa độ.
+
+| Công đoạn | Làm gì | Trả lời câu hỏi |
+|---|---|---|
+| `csv_to_coo` | Chỉ đọc CSV bằng `read_coo` | Riêng việc đọc chữ tốn bao nhiêu? |
+| `csv_to_npz` | Đọc CSV, dựng bằng `from_coo`, cất bằng `save_csr` | Cả quy trình cần bao nhiêu? |
+| `npz_to_csr` | Mở lại bằng `load_csr` | Đã cất sẵn thì lần sau cần bao nhiêu? |
+
+Mỗi lần đo là một tiến trình Python mới, mỗi công đoạn đo 5 lần. Đỉnh RSS là RAM cao nhất cả tiến trình từng dùng, gồm cả Python, NumPy và đồ tạm.
 
 ## Kết quả
-Peak RSS đo bằng Peak Working Set (Windows), mỗi lần chạy là một process mới. Đo ngày 22/12/2026. Bảng lấy giá trị lớn nhất trong 5 lần; Peak Commit (PeakPagefileUsage) là chỉ số bổ sung.
 
-| Stage | Actual NNZ | Peak RSS (MiB) | Peak Commit (MiB) | CSR Array Storage | Peak RSS / NNZ (bytes) |
-|---|---|---|---|---|---|
-| W1: CSV → COO → CSR | 1.000.000 | 380,5 | 598,2 | 16.800.008 bytes (≈ 16,02 MiB) | ≈ 399,0 |
-| W2: CSV → COO | 1.000.000 | 192,1 | 187,0 | N/A | ≈ 201,4 |
-| W3: CSR Load | Chưa đo (chờ save/load) | | | | |
+Linux x86_64, Python 3.13.18, NumPy 2.5.4 (cài bằng pip), đo 22/12/2026.
 
-| Từng lần chạy (MiB) | 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|
-| W1 Peak RSS | 369,0 | 380,5 | 378,2 | 315,0 | 379,9 |
-| W1 Peak Commit | 597,4 | 598,2 | 597,3 | 597,5 | 597,7 |
-| W2 Peak RSS | 128,0 | 192,0 | 192,1 | 192,0 | 185,0 |
-| W2 Peak Commit | 186,8 | 187,0 | 186,7 | 186,4 | 186,6 |
+| Công đoạn | Đỉnh RSS cao nhất trong 5 lần (MiB) | Thấp nhất (MiB) | Thời gian trung vị (s) |
+|---|---|---|---|
+| `csv_to_coo` | 191,3 | 191,0 | 1,300 |
+| `csv_to_npz` | 381,3 | 381,0 | 3,095 |
+| `npz_to_csr` | 66,3 | 66,2 | 0,034 |
 
-## Số đối chiếu
-- Dense lý thuyết float64: 80.000.000.000 bytes (≈ 74,51 GiB)
-- Index overhead: 8.800.008 bytes (≈ 8,39 MiB)
-- CSR Storage / NNZ ≈ 16,80 bytes
+Ma trận mở lại từ `.npz` giống hệt ma trận dựng từ CSV, từng phần tử một.
 
-## Kết luận
-- W1 đạt ngân sách 1 GiB: Peak RSS cao nhất 380,5 MiB (37,2% của 1024 MiB); Peak Commit cao nhất 598,2 MiB (58,4%).
-- Đỉnh RSS của W1 gấp khoảng 23,7 lần dung lượng CSR cuối cùng.
+## Bốn con số không được lẫn với nhau
 
-- Bottleneck nằm ở pipeline đọc và chuyển đổi, không phải ở ba mảng CSR cuối: Peak RSS của W1 gấp khoảng 23,7 lần CSR Array Storage, và W1 cao hơn W2 khoảng 188 MiB (380,5 − 192,1), phần chênh này phát sinh ở bước `from_coo`.
-- Nguyên nhân cụ thể trong `conversion.py` chưa được đo riêng. Theo đọc code, nghi ngờ do các list Python trung gian (`.tolist()` trong `_sort_coo_entries`, các list `out_*` trong `_aggregate_duplicates`); đây là giả thuyết, chưa có số đo xác nhận.
+| Chỉ số | Giá trị | Nghĩa là |
+|---|---|---|
+| `nnz` | 1.000.000 | Số phần tử khác 0 |
+| Phần chỉ mục | 8.800.008 byte (8,39 MiB) | `row_ptr` và `col_idx`: cái giá để nhớ vị trí |
+| Cả ba mảng CSR | 16.800.008 byte (16,02 MiB) | Riêng ma trận nặng bao nhiêu, ≈ 16,8 byte mỗi phần tử |
+| Đỉnh RSS | 381,3 MiB | Máy cần bao nhiêu RAM để dựng nó từ CSV |
 
-- Chưa cần tối ưu CSV reader vì chưa vượt ngân sách.
-- Hạn chế: máy còn ít RAM trống khi đo. Peak RSS có lần thấp hẳn (W1: 315,0; W2: 128,0 MiB) trong khi Peak Commit gần như không đổi; khả năng do Windows cắt bớt Working Set, chưa được kiểm chứng.
+Để so sánh: file `.npz` 16.801.812 byte, file CSV 31.168.396 byte, Dense lý thuyết 80.000.000.000 byte (74,51 GiB).
+
+## Đo độc lập trên Windows (Trần Như Phú)
+
+Đo bằng Peak Working Set, script cũ ở commit `4c8eb79`. Windows 11, RAM 3,7 GiB, Python 3.15.1, NumPy 2.5.4. Lúc đó chưa có `save_csr` và `load_csr`.
+
+| Công đoạn | Đỉnh cao nhất trong 5 lần (MiB) | Từng lần đo (MiB) |
+|---|---|---|
+| CSV → COO | 192,1 | 128,0 / 192,0 / 192,1 / 192,0 / 185,0 |
+| CSV → COO → CSR | 380,5 | 369,0 / 380,5 / 378,2 / 315,0 / 379,9 |
+
+Hai máy, hai hệ điều hành, hai cách đo mà đỉnh chỉ lệch nhau khoảng 1 MiB. Vài lần đo trên Windows thấp hẳn, khả năng do máy còn ít RAM trống nên Windows cắt bớt Working Set; chưa kiểm chứng.
+
+## Nhận xét
+
+- **RAM tốn ở lúc dựng, không ở kết quả.** Đỉnh gấp khoảng 24 lần dung lượng ba mảng CSR.
+- **Phần nặng nhất của bước đọc là list bộ ba của Python.** `read_coo` đọc từng dòng nhưng giữ lại mọi bộ ba, nên RAM vẫn tăng theo số dòng.
+- **Chưa cần viết lại `read_coo`.** Đang dùng 37% ngân sách. Nếu sau này cần lớn hơn, hướng đi là đọc file hai lượt: lượt đầu chỉ đếm số phần tử mỗi hàng, lượt sau đặt thẳng vào mảng.
+
+## Chạy lại
+
+```bash
+python3 benchmarks/measure_io.py
+```
+
+Chạy từ thư mục gốc repo, trên macOS hoặc Linux. File CSV và `.npz` nằm trong `data/generated/`, kết quả nằm trong `benchmarks/results/io_memory.json`; không commit các file này.
