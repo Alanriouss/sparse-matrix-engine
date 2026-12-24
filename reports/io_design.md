@@ -1,8 +1,10 @@
-# Bản nháp thiết kế I/O on-disk CSR (TV3)
+# Thiết kế I/O on-disk CSR
+
+> **Trạng thái:** đã cài đặt tại `src/io/csr_store.py`, test tại `tests/test_csr_store.py`. Phụ trách: TV4 (anhdaden).
 
 ## 1. Định dạng đĩa
 
-**Đề xuất: một file `.npz` không nén, ghi bằng `numpy.savez`.**
+**Một file `.npz` không nén, ghi bằng `numpy.savez`.**
 
 | Phương án | Ưu | Nhược |
 |---|---|---|
@@ -29,18 +31,18 @@ Quy ước:
 | `col_idx` | `int64`, 1 chiều, độ dài `nnz` | Chỉ số cột |
 | `values` | `float64`, 1 chiều, độ dài `nnz` | Giá trị |
 
-Khi load phải kiểm tra theo thứ tự: đủ khóa → `format_version` đúng → 3 mảng đúng dtype (`int64`/`int64`/`float64`, không tự ép kiểu) → metadata là số nguyên 0 chiều → `len(row_ptr) == n_rows + 1` và `len(col_idx) == len(values) == nnz` → dựng bằng `CSRMatrix(n_rows, n_cols, row_ptr, col_idx, values)` để constructor tự chạy `_check_invariants()` (7 invariants) và khóa read-only.
+Khi load phải kiểm tra theo thứ tự: đủ khóa → `format_version` đúng → metadata là số nguyên 0 chiều → 3 mảng đúng dtype (`int64`/`int64`/`float64`, không tự ép kiểu) → dựng bằng `CSRMatrix(n_rows, n_cols, row_ptr, col_idx, values)` để constructor tự kiểm tra độ dài mảng, 7 invariants và khóa read-only → `nnz` ghi trong file khớp số phần tử thật.
 
 ## 3. Ma trận rỗng và hàng rỗng
 
 - **Ma trận rỗng (`nnz == 0`):** vẫn lưu `n_rows`, `n_cols`; `row_ptr` là mảng `n_rows + 1` số 0; `col_idx` và `values` là mảng độ dài 0 với đúng dtype. Load lại phải giữ đúng `shape`. (Lỗi hay gặp: quên `n_cols` nên mất shape.)
 - **Hàng rỗng:** biểu diễn tự nhiên bằng `row_ptr[i] == row_ptr[i+1]`, không cần xử lý riêng; round-trip phải giữ nguyên.
-- Đã thử bằng prototype: ma trận 4×7 rỗng và ma trận 5×5 có hàng rỗng đều round-trip đúng (`loaded == original`, dtype giữ nguyên).
+- Có test round-trip cho ma trận 4×7 rỗng, ma trận 5×5 có hàng rỗng, ví dụ 2×3 của giảng viên, và ma trận 100.000 hàng với 1.000.000 phần tử.
 
 ## 4. Chữ ký hàm và ngoại lệ
 
 ```python
-# src/io/csr_store.py, export trong src/io/__init__.py
+# from src.io.csr_store import load_csr, save_csr
 def save_csr(path, matrix: CSRMatrix) -> None: ...
 def load_csr(path) -> CSRMatrix: ...
 ```
@@ -51,17 +53,17 @@ def load_csr(path) -> CSRMatrix: ...
 | `load_csr`: file không phải `.npz` hợp lệ (kể cả zip hỏng, file chứa pickle), thiếu khóa, sai `format_version`, sai dtype/số chiều, metadata không khớp độ dài mảng, vi phạm 7 invariants | `ValueError` (message nêu rõ khóa/điều kiện sai) |
 | `save_csr` nhận đối tượng không phải `CSRMatrix` | `TypeError` (lỗi lập trình, không phải lỗi dữ liệu) |
 
-`zipfile.BadZipFile` và lỗi tương tự phải được bắt và chuyển thành `ValueError`. Không dùng `except Exception: pass`.
+**Tách lỗi đĩa với lỗi nội dung.** `load_csr` đọc hết byte của file trước, bước này hỏng thì là `OSError`. Sau đó mới gỡ gói từ byte trong RAM; lúc này đĩa không còn liên quan, nên mọi lỗi đều do nội dung và được đổi thành `ValueError`. Bản đầu để NumPy đọc thẳng từ đĩa rồi bắt từng loại lỗi. Thử 40.000 file hỏng ngẫu nhiên thì khoảng 20% ném ra `OSError`, `NotImplementedError` hoặc `RuntimeError`, trái với bảng trên. Test `test_any_damaged_byte_is_caught` giữ cho lỗi này không quay lại.
 
 `load_csr` đọc thẳng 3 mảng, **không đi qua `read_coo()` hay `from_coo()`**. Contract hiện có không bị đổi.
 
-## 5. Hành vi RAM kỳ vọng
+## 5. Hành vi RAM
 
-Dung lượng file ≈ CSR Array Storage + vài trăm byte metadata. Với 100k×1M: 16.800.008 bytes mảng, file thực tế khoảng 16.801.812 bytes (prototype).
+Dung lượng file ≈ CSR Array Storage + vài trăm byte metadata. Với 100k×1M: 16.800.008 bytes mảng, file thực tế khoảng 16.801.812 bytes.
 
-Kỳ vọng `load_csr`: đỉnh RAM ≈ nền Python + NumPy + **khoảng 2× CSR Array Storage**, vì có một bản mảng đọc từ file và một bản copy khi `CSRMatrix(...)` gọi `_frozen_array`. Không có list tuple Python nên không có chi phí kiểu `COOData.entries`.
+Theo thiết kế, `load_csr` có đỉnh RAM ≈ nền Python + NumPy + **khoảng 2× CSR Array Storage**. Lúc gỡ gói có byte thô và ba mảng cùng tồn tại; lúc dựng thì byte thô đã bỏ, còn ba mảng và bản copy của `_frozen_array`. Đo thật trên macOS: 81,5 MiB, gồm khoảng 29 MiB nền, tức cao hơn thiết kế khoảng một lần dung lượng ba mảng. Có thể macOS chưa thu lại ngay vùng nhớ của byte thô; chưa kiểm chứng. Không có list tuple Python nên không có chi phí kiểu `COOData.entries`.
 
-Số tham khảo từ prototype (Linux, Python 3.13.18, NumPy 2.5.3, ma trận 100k×1M): nền sau khi import ≈ 29,8 MiB, đỉnh khi load ≈ 64,7 MiB (tăng ≈ 35 MiB ≈ 2 × 16 MiB). **Đây chỉ là kỳ vọng thăm dò trên máy khác.** Con số chính thức là Workload 3 sẽ đo trên máy của TV3, bằng Peak Process RSS trong process riêng. Mốc so sánh: baseline W1 = 380,5 MiB, ngân sách 1 GiB.
+Số đo thật và cách đo: `reports/baseline_ram.md`.
 
-Quy tắc đo W3: tạo file on-disk ở một process riêng, rồi đo `load_csr` trong process mới, không gọi `from_coo`.
+Quy tắc đo: tạo file `.npz` ở một tiến trình riêng, rồi đo `load_csr` trong tiến trình mới, không gọi `from_coo`.
 
