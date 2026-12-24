@@ -1,56 +1,93 @@
-# GUI Prototype - Week 1 (TV1: Mai Hoàng Gia Bảo)
+# GUI Workbench — TV1
 
-Giao diện Tkinter cho Sparse Matrix Computation Engine.
-**Trạng thái:** prototype dùng dữ liệu mock (ma trận mẫu 3x4 của nhóm), chưa kết nối CSR Core thật.
+Tkinter GUI for the Sparse Matrix Computation Engine. The application uses the real IO parser and CSR Core; it does not use `MockCSR` or a mock computation backend in its execution path.
 
-## Chạy
+## Run
+
+Run these commands from the repository root:
 
 ```bash
-pip install -r requirements.txt     # numpy, matplotlib, pytest
-python src/gui/app.py
+python -m src.gui.app
 ```
 
-Yêu cầu Python 3.11+ có Tkinter (Windows/macOS cài sẵn; Ubuntu/Debian: `sudo apt install python3-tk`).
+Install project dependencies first if needed:
 
-## Cách dùng
+```bash
+pip install -r requirements.txt
+```
 
-1. **Matrix file**: `Browse...` để chọn file (Week 1 chỉ ghi nhận đường dẫn), hoặc `Dùng ma trận mẫu`.
-2. **Operation**: chọn `get`, `row_sum`, `matvec` hoặc `transpose`.
-3. **Tham số**: ô nhập tự đổi theo operation (`i, j` / `i` / vector `x` / không có).
-4. Bấm **Run** (hoặc Enter) -> kết quả hiện ở khung *Kết quả*, heatmap cập nhật và viền xanh ô/hàng bị tác động.
-   Lỗi hiện màu đỏ: `IndexError` (index sai), `ValueError` (vector sai kích thước / nhập sai).
+Python must include Tkinter. On Ubuntu/Debian, install `python3-tk` if it is missing.
 
-## Ví dụ kiểm tra (ma trận mẫu)
+## Input formats
 
-| Operation | Tham số | Kết quả |
-|---|---|---|
-| get | i=2, j=3 | 7 |
-| get | i=0, j=0 | 0 |
-| row_sum | i=0 | 5 |
-| row_sum | i=1 | 0 |
-| matvec | x = 1, 2, 3, 4 | [15, 0, 30] |
-| transpose | - | ma trận 4x3 |
+### CSV file
 
-Kiểm tra tự động phần logic: `pytest tests/test_gui_mock_backend.py`
+Use **Browse CSV...** to select a `.csv` file. The file picker intentionally filters CSV only, matching `src.io.reader.read_coo()`.
 
-## Cấu trúc
+```csv
+n_rows,n_cols
+row,col,value
+```
 
-| File | Vai trò |
+Indices are 0-based. Each entry line contains exactly `row,col,value`.
+
+### COO text editor
+
+Paste the same CSV/COO text format into the editor and choose **Load COO text**. The GUI writes the text to a temporary CSV file and passes it through the same official `read_coo()` → `CSRMatrix.from_coo()` pipeline; it does not implement a second parser.
+
+Example format (paste only when you want to load this matrix):
+
+```text
+2,3
+0,1,3
+1,0,2
+1,2,4
+```
+
+## Operations
+
+- `get`: enter row `i` and column `j`.
+- `row_sum`: enter row `i`.
+- `matvec`: enter vector `x`; separate values with commas, spaces, or semicolons.
+- `transpose`: creates a new CSR matrix `Aᵀ`; the original `input_matrix` remains unchanged.
+
+`Reset` clears parameters and the latest operation result while preserving the loaded input matrix.
+
+## State and error behavior
+
+- The GUI starts with no matrix loaded.
+- A new input replaces the current matrix only after parsing and CSR construction both succeed.
+- A failed load leaves the previous matrix, result, and visualization intact.
+- Starting a new operation clears the previous operation result.
+- Only a successful operation is stored in `operation_result`.
+- After `get`, `row_sum`, and `matvec`, the Nonzero Map shows the input matrix. After `transpose`, it shows `Aᵀ` while preserving the input matrix.
+- A failed operation clears the result and restores the input matrix view.
+
+## Nonzero Map and output limits
+
+The map traverses `row_ptr`, `col_idx`, and `values` directly; it never calls `to_dense()`.
+
+- Maximum plotted points: 5,000.
+- `Complete`: the full matrix grid and all nonzero positions are displayed.
+- `Partial`: all nonzero positions are displayed, but zero positions are omitted to keep visualization bounded.
+- `Disabled`: NNZ exceeds the plotting limit; no points are plotted, and the actual NNZ is shown.
+
+The Nonzero Map uses two colors to distinguish zero and nonzero positions. It does not display numerical annotations inside cells.
+
+CSR arrays and Matvec results use first/last previews with the total element count. The underlying arrays and operation results are never truncated.
+
+## Visible Evidence
+
+For the matrix currently shown on the Nonzero Map, the GUI displays dimensions, NNZ, density, CSR array storage (`nbytes`), Dense theoretical storage (`float64`), visualization status, plotted/annotated counts, and bounded previews of all three CSR arrays. Operation execution time is measured with `time.perf_counter()`.
+
+Peak process RSS is not fabricated by the GUI. It is labelled as unavailable until a measured value is supplied by the benchmark/profiling workflow (TV4).
+
+The GUI does not implement a separate Verification UI and does not import `tests/reference_dense.py`; independent correctness testing remains in the test suite under TV2's ownership.
+
+## Main files
+
+| File | Responsibility |
 |---|---|
-| `app.py` | Cửa sổ Tkinter |
-| `heatmap.py` | Vẽ heatmap bằng Matplotlib |
-| `mock_backend.py` | `MockCSR` + `run_operation()` giả lập CSR Core |
-
-## Tích hợp Week 2 (Kế hoạch — chưa triển khai)
-
-- Thay `MockCSR` bằng IO parser thật (`src/io/reader.py::read_coo`) và `CSRMatrix` thật (`src/core/csr.py`); **không** duy trì một mock computation backend riêng trong ứng dụng chính.
-- Ảnh **Sparse Matrix Workbench** của giảng viên là **tài liệu tham khảo khái niệm (conceptual reference)**, không bắt buộc sao chép pixel-perfect.
-- Giao diện hướng tới 3 khu vực khái niệm:
-  1. **Controls / Inputs** — chọn file, chọn phép toán, nhập tham số.
-  2. **Live Workspace / Visual Trace** — hiển thị trực quan hóa và dấu vết thao tác.
-  3. **Visible Evidence** — kết quả tính toán, thông số ma trận (kích thước, NNZ, density, dung lượng CSR) và trạng thái xác minh từ kết quả chạy thật.
-- Trực quan hóa chính dự kiến là **Nonzero Map** dựa trên dữ liệu CSR thực tế.
-- Parser hiện tại (`src/io/reader.py`) chỉ hỗ trợ định dạng CSV của dự án; hộp thoại chọn file ở Week 2 chỉ nên lọc file `.csv`.
-- Chỉ hiển thị các tham số phù hợp với phép toán đang chọn; mọi kết quả và trạng thái xác minh phải lấy từ tính toán thực tế trên `CSRMatrix`.
-- Giới hạn trực quan hóa cho ma trận lớn **không được cản trở** việc chạy các phép toán CSR (`get`, `row_sum`, `matvec`, `transpose`).
-- *(Nhóm đã thống nhất không bắt buộc chụp ảnh màn hình GUI cho mốc này.)*
+| `app.py` | Tkinter controls, real CSV/COO input pipeline, CSR operations, result/evidence display |
+| `state.py` | UI-independent `input_matrix` / `operation_result` transitions |
+| `heatmap.py` | Bounded Nonzero Map rendered directly from CSR arrays |

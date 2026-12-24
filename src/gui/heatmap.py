@@ -1,71 +1,153 @@
-"""Vẽ heatmap cho ma trận thưa bằng Matplotlib (không phụ thuộc tkinter)."""
 
-from __future__ import annotations
+"""Draw a bounded Nonzero Map directly from CSR arrays."""
 
-import matplotlib
+import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 
 
-def draw_heatmap(fig: Figure, dense, title="", highlight_cells=(), highlight_row=None):
-    """Xoá `fig` và vẽ heatmap của ma trận dense (list of list).
+DEFAULT_MAX_POINTS = 5000
+DEFAULT_MAX_ANNOTATIONS = 100
 
-    - Ô bằng 0 (ô không lưu trong CSR) tô xám nhạt.
-    - Ô khác 0 tô theo giá trị và ghi số trực tiếp lên ô.
-    - `highlight_cells` / `highlight_row` được viền xanh đậm để thấy operation tác động vào đâu.
+ZERO_COLOR = "#E8EFF0"
+NONZERO_COLOR = "#087F83"
+HIGHLIGHT_COLOR = "#0D47A1"
+
+
+def draw_heatmap(
+    fig: Figure,
+    matrix,
+    title="",
+    highlight_cells=(),
+    highlight_row=None,
+    max_points=DEFAULT_MAX_POINTS,
+    max_annotations=DEFAULT_MAX_ANNOTATIONS,
+):
+    """Draw a bounded binary Nonzero Map from CSR arrays.
+
+    Small matrices show both zero and nonzero cells.
+    Large matrices show only nonzero positions.
+
+    max_annotations is retained for compatibility with existing GUI calls.
     """
-    import numpy as np  # NumPy nằm trong requirements.txt của dự án
-
-    fig.clf()
+    fig.clear()
     ax = fig.add_subplot(111)
 
-    a = np.array(dense, dtype=float)
-    n_rows, n_cols = a.shape
-    masked = np.ma.masked_where(a == 0, a)
+    n_rows, n_cols = matrix.shape
+    nnz = matrix.nnz
 
-    has_negative = bool((a < 0).any())
-    nonzero_abs = np.abs(a[a != 0])
-    vmax = float(nonzero_abs.max()) if nonzero_abs.size else 1.0
-    if has_negative:
-        cmap = matplotlib.colormaps["coolwarm"].copy()
-        vmin = -vmax
+    if nnz > max_points:
+        ax.set_title(f"{title} (visualization disabled)")
+        ax.set_xlabel("Column (j)")
+        ax.set_ylabel("Row (i)")
+        ax.text(
+            0.5,
+            0.5,
+            f"Visualization disabled: NNZ exceeds {max_points:,}.\n"
+            f"Actual NNZ = {nnz:,}; plotted = 0.",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
+        fig.tight_layout()
+
+        return {
+            "status": "Disabled",
+            "plotted_points": 0,
+            "annotated_points": 0,
+            "total_nnz": nnz,
+        }
+
+    # Recover row positions directly from CSR arrays.
+    positions = np.arange(nnz, dtype=np.int64)
+    rows = (
+        np.searchsorted(matrix.row_ptr, positions, side="right") - 1
+    )
+    cols = matrix.col_idx
+
+    total_cells = n_rows * n_cols
+
+    # Adjust marker size according to matrix dimensions.
+    if n_rows > 0 and n_cols > 0:
+        cell_width = fig.get_figwidth() * 72 / n_cols
+        cell_height = fig.get_figheight() * 72 / n_rows
+
+        marker_side = min(22, cell_width, cell_height) * 0.88
+        marker_size = marker_side ** 2
     else:
-        cmap = matplotlib.colormaps["YlOrRd"].copy()
-        vmin = 0.0
-    cmap.set_bad("#eceff1")
+        marker_size = 55
 
-    im = ax.imshow(masked, cmap=cmap, vmin=vmin, vmax=vmax, aspect="equal")
+    # For small matrices, draw the complete grid.
+    # The grid is bounded by max_points to avoid dense visualization
+    # of large matrices.
+    if total_cells <= max_points and total_cells > 0:
+        grid_positions = np.arange(total_cells, dtype=np.int64)
 
-    # ghi giá trị lên các ô khác 0
-    for r in range(n_rows):
-        for c in range(n_cols):
-            if a[r, c] != 0:
-                dark = abs(a[r, c]) > 0.6 * vmax
-                ax.text(c, r, f"{a[r, c]:g}", ha="center", va="center",
-                        fontsize=11, fontweight="bold",
-                        color="white" if dark else "black")
+        grid_rows = grid_positions // n_cols
+        grid_cols = grid_positions % n_cols
 
-    # lưới ô
-    ax.set_xticks(range(n_cols))
-    ax.set_yticks(range(n_rows))
-    ax.set_xticks([x - 0.5 for x in range(n_cols + 1)], minor=True)
-    ax.set_yticks([y - 0.5 for y in range(n_rows + 1)], minor=True)
-    ax.grid(which="minor", color="white", linewidth=2)
-    ax.tick_params(which="minor", length=0)
-    ax.set_xlabel("cột (j)")
-    ax.set_ylabel("hàng (i)")
-    ax.set_title(f"{title}   [{n_rows} x {n_cols}]" if title else f"[{n_rows} x {n_cols}]",
-                 fontsize=11)
+        ax.scatter(
+            grid_cols,
+            grid_rows,
+            color=ZERO_COLOR,
+            marker="s",
+            s=marker_size,
+	    edgecolors="white",
+            linewidths=0.5,
+        )
 
-    # highlight
-    for (r, c) in highlight_cells:
-        if 0 <= r < n_rows and 0 <= c < n_cols:
-            ax.add_patch(Rectangle((c - 0.5, r - 0.5), 1, 1, fill=False,
-                                   edgecolor="#0d47a1", linewidth=3.5))
+    # Draw nonzero positions using one consistent color.
+    if nnz > 0:
+        ax.scatter(
+            cols,
+            rows,
+            color=NONZERO_COLOR,
+            marker="s",
+            s=marker_size,
+	    edgecolors="white",
+            linewidths=0.5,
+        )
+
+    # Highlight selected cells.
+    for row, col in highlight_cells:
+        if 0 <= row < n_rows and 0 <= col < n_cols:
+            ax.add_patch(
+                Rectangle(
+                    (col - 0.5, row - 0.5),
+                    1,
+                    1,
+                    fill=False,
+                    edgecolor=HIGHLIGHT_COLOR,
+                    linewidth=2,
+                )
+            )
+
+    # Highlight a selected row.
     if highlight_row is not None and 0 <= highlight_row < n_rows:
-        ax.add_patch(Rectangle((-0.5, highlight_row - 0.5), n_cols, 1, fill=False,
-                               edgecolor="#0d47a1", linewidth=3.5))
+        ax.add_patch(
+            Rectangle(
+                (-0.5, highlight_row - 0.5),
+                n_cols,
+                1,
+                fill=False,
+                edgecolor=HIGHLIGHT_COLOR,
+                linewidth=2,
+            )
+        )
 
-    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="giá trị")
+    ax.set_xlim(-0.5, max(n_cols - 0.5, 0.5))
+    ax.set_ylim(max(n_rows - 0.5, 0.5), -0.5)
+
+    ax.set_xlabel("Column (j)")
+    ax.set_ylabel("Row (i)")
+    ax.set_title(f"{title} [{n_rows} x {n_cols}]")
+    ax.set_aspect("equal", adjustable="box")
+
     fig.tight_layout()
-    return ax
+
+    return {
+        "status": "Complete",
+        "plotted_points": nnz,
+        "annotated_points": 0,
+        "total_nnz": nnz,
+    }
