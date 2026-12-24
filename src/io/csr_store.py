@@ -101,14 +101,20 @@ def _check_fields(fields):
     if missing:
         raise ValueError(f"missing fields: {sorted(missing)}")
 
-    if fields["format_version"] != FORMAT_VERSION:
-        raise ValueError(f"unsupported format_version: {fields['format_version']}")
-
+    version = fields["format_version"]
+    if (
+        version.shape != ()
+        or version.dtype.kind != "U"
+        or version.item() != FORMAT_VERSION
+    ):
+        raise ValueError(
+            "format_version must be a Unicode scalar "
+            f"equal to {FORMAT_VERSION!r}"
+        )
     for name in SIZE_NAMES:
-        # shape == () là một số đứng riêng, không phải mảng. kind "i" là số nguyên.
-        if fields[name].shape != () or fields[name].dtype.kind != "i":
-            raise ValueError(f"{name} must be a single integer")
-
+        value = fields[name]
+        if value.shape != () or value.dtype != np.dtype(np.int64):
+            raise ValueError(f"{name} must be a scalar int64")
     for name, dtype in ARRAY_DTYPES.items():
         # Sai kiểu thì báo, không tự đổi giùm: đổi âm thầm có thể làm tròn mất số.
         if fields[name].dtype != dtype:

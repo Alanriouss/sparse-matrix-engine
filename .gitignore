@@ -53,3 +53,5 @@ dist/
 # Generated datasets (keep folder structure)
 data/generated/**
 !data/generated/.gitkeep
+# Generated benchmark outputs
+benchmarks/results/

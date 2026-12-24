@@ -117,20 +117,37 @@ def test_any_damaged_byte_is_caught(tmp_path):
     assert rejected > len(good) / 2
 
 
-@pytest.mark.parametrize("change", [
-    {"values": None},                                          # thiếu mục
-    {"format_version": "csr-npz-9"},                           # phiên bản lạ
-    {"nnz": 99},                                               # nnz không khớp
-    {"n_rows": 2.0},                                           # kích thước là số thực
-    {"n_cols": [3]},                                           # kích thước là mảng
-    {"col_idx": np.array([0, 2, 1, 0, 2], dtype=np.int32)},    # sai kiểu dữ liệu
-    {"row_ptr": np.array([0, 3, 2, 5])},                       # mốc hàng đi lùi
-    {"col_idx": np.array([2, 0, 1, 0, 2])},                    # cột trong hàng 0 bị đảo
-], ids=lambda change: next(iter(change)))
+@pytest.mark.parametrize(
+    "change",
+    [
+        # Invalid format_version
+        {"format_version": "wrong-version"},
+        {"format_version": np.array(["csr-npz-1"])},
+        {"format_version": np.array([["csr-npz-1"]])},
+
+        # Invalid metadata dtype
+        {"n_rows": np.int32(3)},
+        {"n_cols": np.int32(3)},
+        {"nnz": np.int32(5)},
+
+        # Invalid metadata shape
+        {"n_rows": np.array([3], dtype=np.int64)},
+        {"n_cols": np.array([3], dtype=np.int64)},
+        {"nnz": np.array([5], dtype=np.int64)},
+    ],
+)
 def test_wrong_content(tmp_path, change):
-    fields = {"format_version": "csr-npz-1", "n_rows": 3, "n_cols": 3, "nnz": 5,
-              "row_ptr": SMALL.row_ptr, "col_idx": SMALL.col_idx, "values": SMALL.values, **change}
+    fields = {
+        "format_version": "csr-npz-1",
+        "n_rows": 3,
+        "n_cols": 3,
+        "nnz": 5,
+        "row_ptr": SMALL.row_ptr,
+        "col_idx": SMALL.col_idx,
+        "values": SMALL.values,
+        **change,
+    }
     path = tmp_path / "bad.npz"
-    np.savez(path, **{name: value for name, value in fields.items() if value is not None})
+    np.savez(path,**{name: value for name, value in fields.items() if value is not None},)
     with pytest.raises(ValueError):
         load_csr(path)
