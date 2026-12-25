@@ -1,93 +1,99 @@
-# GUI Workbench — TV1
+# Sparse Matrix Workbench — GUI
 
-Tkinter GUI for the Sparse Matrix Computation Engine. The application uses the real IO parser and CSR Core; it does not use `MockCSR` or a mock computation backend in its execution path.
+Tkinter desktop workbench for the **Sparse Matrix Computation Engine**. The application connects directly to the real COO reader (`src.io.reader.read_coo`), CSR NPZ persistence (`src.io.csr_store.load_csr` / `save_csr`), and immutable CSR backend (`src.core.CSRMatrix`) to demonstrate sparse matrix structure, operations, and theoretical storage efficiency.
 
 ## Run
 
-Run these commands from the repository root:
+Run from the repository root:
 
 ```bash
 python -m src.gui.app
 ```
 
-Install project dependencies first if needed:
+## Dependencies
+
+- Python 3.11+ with `tkinter` / `ttk` (on Ubuntu/Debian, install `python3-tk` if missing)
+- `numpy`
+- `matplotlib` (`FigureCanvasTkAgg`)
+- `pytest` (for running headless GUI tests)
+
+Install Python packages with:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Python must include Tkinter. On Ubuntu/Debian, install `python3-tk` if it is missing.
+## Layout Overview
 
-## Input formats
+The GUI uses a **two-zone workbench layout**:
 
-### CSV file
+- **Header:** application title, active matrix badge (`Input A` or `Result Aᵀ`), current source path, and the **Demo Scenario** selector.
+- **Left Controls Pane:** inline load-error banner, **File & Data Input** actions (**Mở CSV...**, **Mở CSR...**, **Lưu CSR...**) with inline I/O feedback and collapsible COO text input, 4 CSR operation buttons with dynamic parameter fields, Run / Reset actions, and a compact **Result Box** showing operation output, execution time (`time.perf_counter()`), or errors.
+- **Right Main Workspace:** 4-metric **KPI Strip** (Dimensions, NNZ, Density, CSR Array Storage) above three workspace tabs:
+  1. **Nonzero Pattern**
+  2. **CSR Inspector**
+  3. **Dense vs CSR**
+- **Status Bar:** concise runtime feedback at the bottom of the window.
 
-Use **Browse CSV...** to select a `.csv` file. The file picker intentionally filters CSV only, matching `src.io.reader.read_coo()`.
+## Supported Input Formats & File Workflow
 
-```csv
-n_rows,n_cols
-row,col,value
-```
+The **ĐẦU VÀO & LƯU TỆP** section provides three file actions plus Demo Scenarios and COO text input:
 
-Indices are 0-based. Each entry line contains exactly `row,col,value`.
-
-### COO text editor
-
-Paste the same CSV/COO text format into the editor and choose **Load COO text**. The GUI writes the text to a temporary CSV file and passes it through the same official `read_coo()` → `CSRMatrix.from_coo()` pipeline; it does not implement a second parser.
-
-Example format (paste only when you want to load this matrix):
-
-```text
-2,3
-0,1,3
-1,0,2
-1,2,4
-```
+1. **Open CSV (`Mở CSV...`):** loads a 0-based `.csv` file via `read_coo()` → `CSRMatrix.from_coo()`:
+   ```csv
+   n_rows,n_cols
+   row,col,value
+   ```
+2. **Open CSR (`Mở CSR...`):** loads a saved `.npz` CSR file directly via `src.io.csr_store.load_csr()` without passing through COO or Dense conversion.
+3. **Save CSR (`Lưu CSR...`):** saves the currently displayed `CSRMatrix` (`matrix_state.displayed_matrix`) directly to `.npz` via `src.io.csr_store.save_csr()`:
+   - Before `transpose()`, this saves `Input A`.
+   - After `transpose()`, this saves `Result Aᵀ`.
+   - Scalar and vector results (`get()`, `row_sum()`, `matvec()`) do not replace `displayed_matrix`, so Save still writes `Input A`.
+   - Saving does not mutate `MatrixState`, clear highlights, or switch tabs.
+4. **Demo Scenario selector:** loads the prepared CSV files from `demo_cases/` through `read_coo()` (no hardcoded matrices).
+5. **COO text input:** expandable text box that writes input to a temporary CSV file and passes it through `read_coo()` → `CSRMatrix.from_coo()`.
 
 ## Operations
 
-- `get`: enter row `i` and column `j`.
-- `row_sum`: enter row `i`.
-- `matvec`: enter vector `x`; separate values with commas, spaces, or semicolons.
-- `transpose`: creates a new CSR matrix `Aᵀ`; the original `input_matrix` remains unchanged.
+- **`get(i, j)`:** binary search in row `i` (`O(log k_i)`), returns `0.0` for valid unstored positions, and highlights cell `(i, j)`.
+- **`row_sum(i)`:** sums nonzero values in row `i` (`O(k_i)`) and highlights row `i`.
+- **`matvec(x)`:** computes `y = A × x` directly on CSR (`O(m + nnz)`); accepts values separated by commas, spaces, or semicolons and displays a bounded preview with total length.
+- **`transpose()`:** constructs a new CSR matrix `Aᵀ` (`O(m + n + nnz)`) without overwriting `Input A`.
 
-`Reset` clears parameters and the latest operation result while preserving the loaded input matrix.
+**Reset** clears operation parameters, highlights, and the latest operation result while keeping `Input A` loaded.
 
-## State and error behavior
+## Workspace Tabs
 
-- The GUI starts with no matrix loaded.
-- A new input replaces the current matrix only after parsing and CSR construction both succeed.
-- A failed load leaves the previous matrix, result, and visualization intact.
-- Starting a new operation clears the previous operation result.
-- Only a successful operation is stored in `operation_result`.
-- After `get`, `row_sum`, and `matvec`, the Nonzero Map shows the input matrix. After `transpose`, it shows `Aᵀ` while preserving the input matrix.
-- A failed operation clears the result and restores the input matrix view.
+1. **Nonzero Pattern (`src/gui/heatmap.py`):** renders directly from `row_ptr` and `col_idx` (never calls `to_dense()`), with a 4-item legend distinguishing Zero, `Input A` nonzero, `Result Aᵀ` nonzero, and `get`/`row_sum` highlights across three regimes:
+   - **Exact Grid (`Complete`):** `nnz <= 5,000`, `n_rows * n_cols <= 5,000`, and estimated cell size `>= 3.0 pt` (numeric cell annotations only for matrices `<= 10×10`).
+   - **Enlarged Markers (`Complete — Enlarged Markers`):** `nnz <= 5,000` when the full zero grid would be unreadable (large sparse or extreme aspect ratio); plots all actual nonzero coordinates with enlarged markers and an explicit notice.
+   - **Disabled (`Disabled`):** `nnz > 5,000`; plots `0` points and states the reason clearly while all CSR operations, CSR Inspector, and Storage remain usable.
+2. **CSR Inspector + Row Tracer:** displays exact `dtype` and `len` for `row_ptr`, `col_idx`, and `values` with selected-index-aware bounded previews for large arrays. Row Tracer inspects any valid row `i` (`[row_ptr[i] : row_ptr[i+1])`), handles empty rows, and highlights the traced row on the Nonzero Pattern.
+3. **Dense vs CSR Storage:** compares `CSR Array Storage` (`row_ptr.nbytes + col_idx.nbytes + values.nbytes`) against `Dense Theoretical Storage` (`8 * n_rows * n_cols`, `float64`, zero dense allocation), showing memory saved or additional storage, compression ratio, and a shared linear or `log10` bar scale.
 
-## Nonzero Map and output limits
+## Data, State, and Limitations
 
-The map traverses `row_ptr`, `col_idx`, and `values` directly; it never calls `to_dense()`.
+- The application starts with no matrix loaded (`input_matrix = None`).
+- `Input A` and `Result Aᵀ` are kept separate via `MatrixState`: after `transpose()`, the workspace displays `Result Aᵀ`, a notice reminds the user that subsequent operations still execute on the original `Input A`.
+- A failed CSV/COO or CSR NPZ load shows an inline error banner and preserves the previous valid matrix and result.
+- A failed operation clears any previous result, restores `Input A`, and displays the error in the Result Box.
+- **Storage disclaimer:** Dense vs CSR figures represent theoretical array storage only — **not** total process RAM (Peak RSS). Measured RSS benchmarks live under `benchmarks/` and `reports/`.
 
-- Maximum plotted points: 5,000.
-- `Complete`: the full matrix grid and all nonzero positions are displayed.
-- `Partial`: all nonzero positions are displayed, but zero positions are omitted to keep visualization bounded.
-- `Disabled`: NNZ exceeds the plotting limit; no points are plotted, and the actual NNZ is shown.
+## Demo Cases (`demo_cases/`)
 
-The Nonzero Map uses two colors to distinguish zero and nonzero positions. It does not display numerical annotations inside cells.
+| File | Purpose |
+|---|---|
+| `01_basic_2x3.csv` | Small `2×3` matrix (`3` NNZ) for exact grid, annotations, Row Tracer, and small-matrix CSR overhead |
+| `02_dense_like_50x50.csv` | Fully populated `50×50` matrix (`2,500` NNZ) showing when Dense storage is smaller than CSR |
+| `03_large_sparse_100k_1200.csv` | Large sparse `100,000×100,000` matrix (`1,200` NNZ) showing Enlarged Markers and massive CSR compression |
+| `04_visualization_limit_5001.csv` | `10,000×10,000` matrix (`5,001` NNZ) demonstrating the `Disabled` visualization limit while operations still work |
+| `05_invalid_coo.csv` | Malformed CSV input demonstrating load-error handling while preserving the previously loaded matrix |
 
-CSR arrays and Matvec results use first/last previews with the total element count. The underlying arrays and operation results are never truncated.
-
-## Visible Evidence
-
-For the matrix currently shown on the Nonzero Map, the GUI displays dimensions, NNZ, density, CSR array storage (`nbytes`), Dense theoretical storage (`float64`), visualization status, plotted/annotated counts, and bounded previews of all three CSR arrays. Operation execution time is measured with `time.perf_counter()`.
-
-Peak process RSS is not fabricated by the GUI. It is labelled as unavailable until a measured value is supplied by the benchmark/profiling workflow (TV4).
-
-The GUI does not implement a separate Verification UI and does not import `tests/reference_dense.py`; independent correctness testing remains in the test suite under TV2's ownership.
-
-## Main files
+## Main Files
 
 | File | Responsibility |
 |---|---|
-| `app.py` | Tkinter controls, real CSV/COO input pipeline, CSR operations, result/evidence display |
-| `state.py` | UI-independent `input_matrix` / `operation_result` transitions |
-| `heatmap.py` | Bounded Nonzero Map rendered directly from CSR arrays |
+| `app.py` | Two-zone Tkinter workbench, CSV/COO/NPZ loading & CSR saving, 4 CSR operations, Result Box, CSR Inspector + Row Tracer, Dense vs CSR Storage |
+| `state.py` | UI-independent `MatrixState` (`input_matrix`, `operation_result`, `displayed_matrix`) |
+| `heatmap.py` | Direct-CSR Nonzero Pattern visualization (Exact Grid / Enlarged Markers / Disabled) |
+| `theme.py` | Centralized B+ color tokens and typography constants |

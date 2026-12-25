@@ -237,7 +237,12 @@ Merge: `(0,0) = 0` → removed; `(2,2) = 0` → removed; `(1,1) = 3`; `(2,0) = 4
 | CSV parser & invalid fixtures | `tests/test_reader.py` | `read_coo()` và `COOData` trong `src/io/reader.py` |
 | Core edge cases (Week 2) | `tests/test_core_edge_cases.py` | `CSRMatrix.get/row_sum/from_coo`, read-only, invariants (xem mục Week 2 bên dưới) |
 | I/O edge cases (Week 2) | `tests/test_io_edge_cases.py` | `read_coo()`: chuỗi float nguyên (`"1.0"`), file không phải UTF-8, thư mục, `1e999`, index rất lớn |
-| GUI mock backend (Week 1 prototype) | `tests/test_gui_mock_backend.py` | `MockCSR` và `run_operation()` trong `src/gui/mock_backend.py` |
+| CSR NPZ persistence | `tests/test_csr_store.py` | `save_csr()` và `load_csr()` trong `src/io/csr_store.py` (round-trip, 100k×100k / 1M NNZ, corrupt/invalid NPZ) |
+| GUI Nonzero Pattern & Theme | `tests/test_gui_heatmap.py` | `draw_heatmap()` và bảng màu `src/gui/theme.py` (Exact Grid, Enlarged Markers, Disabled, Input A vs Result Aᵀ) |
+| GUI helpers, state & `matvec` | `tests/test_gui_helpers.py` | Helper chuyển đổi/format, `MatrixState`, kịch bản `demo_cases/`, và luồng `matvec` qua `SparseMatrixApp._run_operation()` |
+| GUI CSR Inspector & Row Tracer | `tests/test_gui_csr_inspector.py` | `format_bounded_csr_array()`, `trace_csr_row()`, tách biệt highlight & truy vết trên Input A / Result Aᵀ |
+| GUI Dense vs CSR Storage | `tests/test_gui_storage.py` | `compute_storage_comparison()`, `format_bytes()`, thang linear/`log10`, không cấp phát Dense |
+| GUI CSR NPZ Open/Save integration | `tests/test_gui_csr_io.py` | Luồng `Mở CSR...` (`load_csr` trực tiếp), `Lưu CSR...` (`displayed_matrix`), hủy dialog, lỗi I/O, không gọi `to_dense()` |
 
 ---
 

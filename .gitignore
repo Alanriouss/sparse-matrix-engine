@@ -55,3 +55,12 @@ data/generated/**
 !data/generated/.gitkeep
 # Generated benchmark outputs
 benchmarks/results/
+
+# Manual CSR NPZ outputs inside demo_cases
+/demo_cases/*.npz
+
+# Local-only design references (kept locally, excluded from release)
+/demo.html
+/design_previews/
+/docs/GUI_DESIGN_SPEC_DRAFT.md
+/docs/gui/
