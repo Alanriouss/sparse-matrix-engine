@@ -18,8 +18,9 @@ python3 benchmarks/measure_io.py               # 100k x 100k / 1M NNZ CSV & NPZ 
 ## Capabilities
 
 - **Input & Persistence:** CSV/COO loading (`read_coo()` → `CSRMatrix.from_coo()`), COO text input, Demo Scenarios, and direct CSR NPZ Open/Save (`load_csr()` / `save_csr()`).
-- **Core Operations:** `get(i, j)`, `row_sum(i)`, `matvec(x)`, and `transpose()` directly on CSR arrays (no densify, `float64` overflow protection).
-- **GUI Workspace (3 Tabs):** **Nonzero Pattern** (Exact Grid / Enlarged Markers / Disabled), **CSR Inspector + Row Tracer**, and **Dense vs CSR** storage/RSS/timing comparison, plus independent reference verification (`MATCH`/`MISMATCH` for $m \cdot n \le 40{,}000$; `N/A — Matrix too large` otherwise).
+- **Core Operations:** `get(i, j)` ($O(\log k_i)$), `row_sum(i)` ($O(k_i)$), `matvec(x)` ($O(m + \text{nnz})$ CSR kernel; $O(n + m + \text{nnz})$ including `O(n)` vector validation), and `transpose()` ($O(m + n + \text{nnz})$) directly on CSR arrays (no densify, `float64` overflow protection).
+- **GUI Workspace (3 Tabs):** **Nonzero Pattern** (direct CSR arrays: Exact Grid / Enlarged Markers / Disabled), **CSR Inspector + Row Tracer**, and scrollable **Dense vs CSR** storage/RSS/timing comparison, plus independent reference verification (`MATCH`/`MISMATCH` for $m \cdot n \le 40{,}000$; `N/A — Matrix too large` otherwise).
+- **Testing:** `386` automated tests (`python3 -m pytest tests/`) covering Core invariants, COO→CSR conversion, operations, CSV/NPZ I/O, and headless GUI workflows.
 
 ## Technology Stack
 

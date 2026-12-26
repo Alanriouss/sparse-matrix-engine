@@ -831,6 +831,7 @@ class SparseMatrixApp(tk.Tk):
         self._selected_op = "get"
         self._active_tab = "pattern"
         self._source_label = "Chưa có tệp"
+        self._last_valid_scenario = "Chọn kịch bản mẫu (demo_cases)..."
         self._highlight_cells: tuple[tuple[int, int], ...] = ()
         self._highlight_row: int | None = None
         self._traced_row: int | None = None
@@ -1119,6 +1120,8 @@ class SparseMatrixApp(tk.Tk):
             fg=theme.ERROR,
             font=(theme.FONT_FAMILY, 9, "bold"),
             anchor="w",
+            justify="left",
+            wraplength=280,
         ).pack(side="left", fill="x", expand=True)
         tk.Button(
             err_head,
@@ -1516,13 +1519,13 @@ class SparseMatrixApp(tk.Tk):
         self.kpi_sub_values: dict[str, tk.Label] = {}
         kpi_defs = (
             ("dimensions", "Kích thước (m × n)"),
-            ("nnz", "Số phần tử khác 0 (NNZ)"),
+            ("nnz", "Số phần tử ≠ 0 (NNZ)"),
             ("density", "Mật độ (Density)"),
-            ("csr_storage", "CSR Array Storage (không phải RSS)"),
+            ("csr_storage", "CSR Storage (≠ RSS)"),
         )
         for col_idx, (key, title) in enumerate(kpi_defs):
             kpi_grid.columnconfigure(col_idx * 2, weight=1)
-            cell = tk.Frame(kpi_grid, bg=theme.SURFACE, padx=12, pady=8)
+            cell = tk.Frame(kpi_grid, bg=theme.SURFACE, padx=8, pady=8)
             cell.grid(row=0, column=col_idx * 2, sticky="nsew")
             tk.Label(
                 cell,
@@ -1537,7 +1540,7 @@ class SparseMatrixApp(tk.Tk):
                 text="—",
                 bg=theme.SURFACE,
                 fg=theme.TEXT_PRIMARY,
-                font=(theme.FONT_MONO, 12, "bold"),
+                font=(theme.FONT_MONO, 11, "bold"),
                 anchor="w",
             )
             val_lbl.pack(fill="x", pady=(2, 0))
@@ -1564,7 +1567,7 @@ class SparseMatrixApp(tk.Tk):
         tab_bar_wrap.grid(row=1, column=0, sticky="ew")
         tab_bar_wrap.columnconfigure(0, weight=1)
 
-        tab_bar = tk.Frame(tab_bar_wrap, bg=theme.BAND, padx=14)
+        tab_bar = tk.Frame(tab_bar_wrap, bg=theme.BAND, padx=6)
         tab_bar.grid(row=0, column=0, sticky="ew")
 
         self.tab_buttons: dict[str, tuple[tk.Frame, tk.Button, tk.Frame]] = {}
@@ -1585,7 +1588,7 @@ class SparseMatrixApp(tk.Tk):
                 activeforeground=theme.TEXT_PRIMARY,
                 relief="flat",
                 bd=0,
-                padx=14,
+                padx=6,
                 pady=8,
                 font=(theme.FONT_FAMILY, 9, "bold"),
                 cursor="hand2",
@@ -1600,7 +1603,7 @@ class SparseMatrixApp(tk.Tk):
             text="Chưa nạp ma trận",
             bg=theme.BAND,
             fg=theme.SLATE_BLUE,
-            font=(theme.FONT_MONO, 9, "bold"),
+            font=(theme.FONT_MONO, 8, "bold"),
         )
         self.viz_status_label.pack(side="right", pady=8)
 
@@ -1859,22 +1862,38 @@ class SparseMatrixApp(tk.Tk):
         )
         self.storage_empty_label.grid(row=0, column=0, sticky="nsew")
 
-        # Populated storage comparison content
-        self.storage_content = tk.Frame(parent, bg=theme.SURFACE)
-        self.storage_content.grid(row=0, column=0, sticky="nsew")
-        self.storage_content.columnconfigure(0, weight=1)
-        self.storage_content.rowconfigure(4, weight=1)
+        # Scrollable container for storage comparison so 1024x700 never clips RSS/timing
+        storage_scroll_outer = tk.Frame(parent, bg=theme.SURFACE)
+        storage_scroll_outer.grid(row=0, column=0, sticky="nsew")
+        storage_scroll_outer.rowconfigure(0, weight=1)
+        storage_scroll_outer.columnconfigure(0, weight=1)
 
-        # 1. Identity bar
+        storage_canvas = tk.Canvas(
+            storage_scroll_outer, bg=theme.SURFACE, highlightthickness=0, bd=0
+        )
+        storage_scrollbar = ttk.Scrollbar(
+            storage_scroll_outer, orient="vertical", command=storage_canvas.yview
+        )
+        storage_canvas.configure(yscrollcommand=storage_scrollbar.set)
+        storage_canvas.grid(row=0, column=0, sticky="nsew")
+        storage_scrollbar.grid(row=0, column=1, sticky="ns")
+
+        self.storage_content = tk.Frame(storage_canvas, bg=theme.SURFACE)
+        self.storage_content.columnconfigure(0, weight=1)
+        storage_win = storage_canvas.create_window(
+            (0, 0), window=self.storage_content, anchor="nw"
+        )
+
+        # 1. Identity bar (stacked cleanly so scale note never collides at 1024px)
         self.storage_id_bar = tk.Frame(
             self.storage_content,
             bg=theme.INFO_SOFT,
             highlightthickness=1,
             highlightbackground=theme.INFO_BORDER,
             padx=12,
-            pady=9,
+            pady=8,
         )
-        self.storage_id_bar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        self.storage_id_bar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         self.storage_identity_label = tk.Label(
             self.storage_id_bar,
             text="Đang so sánh bộ nhớ: Input A",
@@ -1883,22 +1902,24 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_MONO, 10, "bold"),
             anchor="w",
         )
-        self.storage_identity_label.pack(side="left")
+        self.storage_identity_label.pack(fill="x")
         self.storage_scale_label = tk.Label(
             self.storage_id_bar,
             text="",
             bg=theme.INFO_SOFT,
             fg=theme.TEXT_SECONDARY,
             font=(theme.FONT_FAMILY, 8, "bold"),
-            anchor="e",
+            anchor="w",
+            justify="left",
+            wraplength=580,
         )
-        self.storage_scale_label.pack(side="right")
+        self.storage_scale_label.pack(fill="x", pady=(2, 0))
 
         # 2. Side-by-side CSR vs Dense panels with horizontal bars
         pair = tk.Frame(self.storage_content, bg=theme.SURFACE)
-        pair.grid(row=1, column=0, sticky="ew", pady=(0, 12))
-        pair.columnconfigure(0, weight=1)
-        pair.columnconfigure(1, weight=1)
+        pair.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        pair.columnconfigure(0, weight=1, uniform="st_pair")
+        pair.columnconfigure(1, weight=1, uniform="st_pair")
 
         # CSR Panel
         csr_panel = tk.Frame(
@@ -1906,18 +1927,21 @@ class SparseMatrixApp(tk.Tk):
             bg=theme.CANVAS,
             highlightthickness=1,
             highlightbackground=theme.BORDER,
-            padx=14,
-            pady=12,
+            padx=12,
+            pady=10,
         )
         csr_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        tk.Label(
+        st_csr_title = tk.Label(
             csr_panel,
             text="CSR Array Storage (row_ptr + col_idx + values)",
             bg=theme.CANVAS,
             fg=theme.TEXT_SECONDARY,
             font=(theme.FONT_FAMILY, 8, "bold"),
             anchor="w",
-        ).pack(fill="x")
+            justify="left",
+            wraplength=260,
+        )
+        st_csr_title.pack(fill="x")
         self.st_csr_val = tk.Label(
             csr_panel,
             text="—",
@@ -1935,6 +1959,7 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_MONO, 8),
             anchor="w",
             justify="left",
+            wraplength=260,
         )
         self.st_csr_breakdown.pack(fill="x", pady=(0, 8))
         self.st_csr_canvas = tk.Canvas(
@@ -1954,18 +1979,21 @@ class SparseMatrixApp(tk.Tk):
             bg=theme.CANVAS,
             highlightthickness=1,
             highlightbackground=theme.BORDER,
-            padx=14,
-            pady=12,
+            padx=12,
+            pady=10,
         )
         dense_panel.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-        tk.Label(
+        st_dense_title = tk.Label(
             dense_panel,
             text="Dense Theoretical Storage (float64 — không cấp phát)",
             bg=theme.CANVAS,
             fg=theme.TEXT_SECONDARY,
             font=(theme.FONT_FAMILY, 8, "bold"),
             anchor="w",
-        ).pack(fill="x")
+            justify="left",
+            wraplength=260,
+        )
+        st_dense_title.pack(fill="x")
         self.st_dense_val = tk.Label(
             dense_panel,
             text="—",
@@ -1983,6 +2011,7 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_MONO, 8),
             anchor="w",
             justify="left",
+            wraplength=260,
         )
         self.st_dense_formula.pack(fill="x", pady=(0, 8))
         self.st_dense_canvas = tk.Canvas(
@@ -1998,16 +2027,16 @@ class SparseMatrixApp(tk.Tk):
 
         # 3. Memory Saved / Additional Storage + Compression Ratio strip
         summary = tk.Frame(self.storage_content, bg=theme.SURFACE)
-        summary.grid(row=2, column=0, sticky="ew", pady=(0, 12))
-        summary.columnconfigure(0, weight=1)
-        summary.columnconfigure(1, weight=1)
+        summary.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        summary.columnconfigure(0, weight=1, uniform="st_sum")
+        summary.columnconfigure(1, weight=1, uniform="st_sum")
 
         self.st_delta_card = tk.Frame(
             summary,
             bg=theme.CANVAS,
             highlightthickness=1,
             highlightbackground=theme.BORDER,
-            padx=14,
+            padx=12,
             pady=10,
         )
         self.st_delta_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
@@ -2044,7 +2073,7 @@ class SparseMatrixApp(tk.Tk):
             bg=theme.CANVAS,
             highlightthickness=1,
             highlightbackground=theme.BORDER,
-            padx=14,
+            padx=12,
             pady=10,
         )
         ratio_card.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
@@ -2073,7 +2102,7 @@ class SparseMatrixApp(tk.Tk):
             highlightthickness=1,
             highlightbackground=theme.BORDER,
         )
-        verdict_wrap.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        verdict_wrap.grid(row=3, column=0, sticky="ew", pady=(0, 10))
         tk.Frame(verdict_wrap, bg=theme.INFO, width=4).pack(side="left", fill="y")
         self.st_explanation_label = tk.Label(
             verdict_wrap,
@@ -2083,9 +2112,9 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_FAMILY, 9),
             justify="left",
             anchor="w",
-            wraplength=680,
+            wraplength=580,
             padx=12,
-            pady=10,
+            pady=8,
         )
         self.st_explanation_label.pack(side="left", fill="x", expand=True)
 
@@ -2098,7 +2127,7 @@ class SparseMatrixApp(tk.Tk):
             padx=12,
             pady=8,
         )
-        runtime_card.grid(row=4, column=0, sticky="new", pady=(0, 10))
+        runtime_card.grid(row=4, column=0, sticky="ew", pady=(0, 10))
         tk.Label(
             runtime_card,
             text="Bằng chứng Runtime: Process RSS & Thời gian matvec (CSR vs NumPy Dense)",
@@ -2115,7 +2144,7 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_MONO, 8),
             anchor="w",
             justify="left",
-            wraplength=680,
+            wraplength=580,
         )
         self.st_rss_label.pack(fill="x", pady=(3, 2))
         self.st_timing_label = tk.Label(
@@ -2126,14 +2155,14 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_MONO, 8),
             anchor="w",
             justify="left",
-            wraplength=680,
+            wraplength=580,
         )
         self.st_timing_label.pack(fill="x")
 
         # 5. Mandatory Disclaimer footer
         disclaimer_wrap = tk.Frame(self.storage_content, bg=theme.SURFACE)
-        disclaimer_wrap.grid(row=5, column=0, sticky="ew")
-        tk.Frame(disclaimer_wrap, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 8))
+        disclaimer_wrap.grid(row=5, column=0, sticky="ew", pady=(0, 6))
+        tk.Frame(disclaimer_wrap, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 6))
         self.st_disclaimer_label = tk.Label(
             disclaimer_wrap,
             text=STORAGE_DISCLAIMER,
@@ -2142,9 +2171,32 @@ class SparseMatrixApp(tk.Tk):
             font=(theme.FONT_FAMILY, 8),
             justify="left",
             anchor="w",
-            wraplength=700,
+            wraplength=580,
         )
         self.st_disclaimer_label.pack(fill="x")
+
+        def _sync_storage_scroll(_event=None):
+            storage_canvas.configure(scrollregion=storage_canvas.bbox("all"))
+
+        def _sync_storage_width(event):
+            w = max(event.width, 320)
+            storage_canvas.itemconfigure(storage_win, width=w)
+            full_wrap = max(w - 36, 260)
+            half_wrap = max((w - 64) // 2, 180)
+            self.storage_scale_label.configure(wraplength=full_wrap)
+            self.st_explanation_label.configure(wraplength=full_wrap)
+            self.st_rss_label.configure(wraplength=full_wrap)
+            self.st_timing_label.configure(wraplength=full_wrap)
+            self.st_disclaimer_label.configure(wraplength=full_wrap)
+            st_csr_title.configure(wraplength=half_wrap)
+            self.st_csr_breakdown.configure(wraplength=half_wrap)
+            st_dense_title.configure(wraplength=half_wrap)
+            self.st_dense_formula.configure(wraplength=half_wrap)
+
+        self.storage_content.bind("<Configure>", _sync_storage_scroll)
+        storage_canvas.bind("<Configure>", _sync_storage_width)
+        # Keep empty overlay above scroll container until a matrix is loaded
+        self.storage_empty_label.lift()
 
     def _draw_storage_bars(self):
         """Redraw horizontal comparison bars using the shared scale ratio."""
@@ -2309,15 +2361,28 @@ class SparseMatrixApp(tk.Tk):
         if csv_path is None:
             self._show_load_error(FileNotFoundError(f"Không tìm thấy tệp kịch bản: {label}"))
             return
-        self._load_from_path(csv_path, display_source=f"demo_cases/{csv_path.name}")
+        self._load_from_path(
+            csv_path,
+            display_source=f"demo_cases/{csv_path.name}",
+            scenario_label=label,
+        )
 
-    def _load_from_path(self, path: Path, display_source: str):
+    def _load_from_path(
+        self,
+        path: Path,
+        display_source: str,
+        scenario_label: str | None = None,
+    ):
         try:
             new_matrix = load_csr_from_csv(path)
         except (OSError, UnicodeDecodeError, ValueError, IndexError, MemoryError, OverflowError) as exc:
             self._show_load_error(exc)
             return
-        self._accept_loaded_matrix(new_matrix, display_source)
+        self._accept_loaded_matrix(
+            new_matrix,
+            display_source,
+            scenario_label=scenario_label,
+        )
 
     def _load_coo_text(self):
         content = self.coo_text.get("1.0", "end-1c")
@@ -2333,10 +2398,17 @@ class SparseMatrixApp(tk.Tk):
         matrix: CSRMatrix,
         source_label: str,
         pipeline_label: str = "read_coo() → CSRMatrix.from_coo()",
+        scenario_label: str | None = None,
     ):
         # Replace MatrixState only after parsing and CSR construction succeeded.
         self.matrix_state.load_success(matrix)
         self._source_label = source_label
+        if scenario_label is not None:
+            self._last_valid_scenario = scenario_label
+        else:
+            self._last_valid_scenario = "Chọn kịch bản mẫu (demo_cases)..."
+        if "scenario_var" in self.__dict__:
+            self.scenario_var.set(self._last_valid_scenario)
         self._highlight_cells = ()
         self._highlight_row = None
         self._traced_row = None
@@ -2358,7 +2430,9 @@ class SparseMatrixApp(tk.Tk):
         self.status_var.set(f"Đã nạp ma trận thành công: {source_label}.")
 
     def _show_load_error(self, error: Exception):
-        # Keep existing valid MatrixState, KPIs and visualization intact.
+        # Keep existing valid MatrixState, KPIs, scenario selector and visualization intact.
+        if "scenario_var" in self.__dict__ and "_last_valid_scenario" in self.__dict__:
+            self.scenario_var.set(self._last_valid_scenario)
         detail = f"{type(error).__name__}: {error}"
         self.load_error_msg.configure(text=detail)
         if not self.load_error_frame.winfo_ismapped():

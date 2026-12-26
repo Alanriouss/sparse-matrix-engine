@@ -407,7 +407,7 @@ def draw_heatmap(
     )
 
     _add_legend(fig)
-    fig.tight_layout(rect=(0.0, bottom_margin, 1.0, 1.0))
+    fig.tight_layout(rect=(0.02, bottom_margin, 1.0, 1.0))
 
     info["annotated_points"] = annotated_points
     return info

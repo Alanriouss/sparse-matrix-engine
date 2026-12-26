@@ -195,20 +195,18 @@ flowchart TD
 
 ## 9. Các mục hoãn (Deferred Items) và Rủi ro
 
-### 9.1. Quyết định kỹ thuật & Giả định cần kiểm chứng
-- **RAM budget đề xuất ban đầu: `1 GiB`** — đây là **mục tiêu quy hoạch (planning target)**, **chưa** phải năng lực đã được đo kiểm. TV3 và TV4 cần đo **peak process RSS** thực tế trên 100k hàng × 1M NNZ (lưu ý `read_coo()` đọc từng dòng nhưng vẫn nạp toàn bộ `COOData.entries` vào list tuple Python trong RAM, cộng với các mảng tạm trong `conversion.py`; nếu vượt target cần ghi nhận rõ nguyên nhân hoặc tối ưu có căn cứ). Chỉ dùng `tracemalloc` làm số liệu phụ cho cấp phát Python và tách biệt với CSR array `nbytes`.
-- **So sánh Dense vs. Sparse trên GUI:** Phân biệt rõ 4 thành phần: (1) Dense theoretical storage tính bằng công thức $8 \cdot n_{\text{rows}} \cdot n_{\text{cols}}$ bytes ở `float64` (**tuyệt đối không** cấp phát mảng Dense khổng lồ chỉ để tính dung lượng hay hiển thị so sánh), (2) CSR array storage thực tế (`row_ptr.nbytes + col_idx.nbytes + values.nbytes`), (3) thời gian thực thi đo được cho các phép toán tương đương, và (4) bằng chứng bộ nhớ tiến trình (RSS) khi có sẵn.
-- **Kiểm chứng độ đúng trên GUI (Ngoại lệ phạm vi hẹp cần nhóm xác nhận):**
-  - Để đáp ứng yêu cầu rubric về reference correctness check mà vẫn giữ GUI đơn giản, GUI sẽ hỗ trợ một **kiểm chứng đối chiếu độc lập tối giản (minimal independent reference check)** chỉ chạy trên **ma trận nhỏ** (dưới ngưỡng kích thước nhóm thống nhất).
-  - Kiểm chứng này đối chiếu kết quả CSR của phép toán đang chọn với phép tính đối chiếu độc lập theo dung sai số thực (`rtol=1e-9, atol=1e-12`), hiển thị rõ `Match` / `Mismatch` và sai số số học khi phù hợp; với **ma trận lớn**, hiển thị rõ ràng rằng kiểm chứng không khả dụng / không được thực thi.
-  - **Ràng buộc bắt buộc:** Không import `tests/reference_dense.py` vào production GUI, không thay thế phép toán CSR thực tế bằng tính toán Dense, và không bao giờ hiển thị nhãn `Verified` hardcode.
-  - *Ghi chú hợp đồng:* Đây là **ngoại lệ phạm vi hẹp (narrowly scoped exception)** so với giới hạn bỏ Verification UI trước đây trong `docs/INTEGRATION_CONTRACT.md`; cần nhóm duyệt chính thức nếu muốn cập nhật phụ lục/sửa đổi tài liệu hợp đồng đang freeze.
+### 9.1. Quyết định kỹ thuật & Trạng thái kiểm chứng
+- **RAM budget (`1 GiB`) — ĐÃ ĐO KIỂM TRÊN MACOS:** Ngân sách `1 GiB` ban đầu được đặt làm mục tiêu quy hoạch; kết quả đo thực tế trên quy mô `100,000 × 100,000`, `1,000,000` NNZ (`reports/baseline_ram.md`, macOS 26.7.3) cho thấy đỉnh RSS cao nhất là **`431.3 MiB`** (`~42.1%` ngân sách `1 GiB`, làm tròn `42%` trong `reports/baseline_ram.md`) cho toàn bộ pipeline `csv_to_npz` (`read_coo` → `from_coo` → `save_csr`), **`192.8 MiB`** cho riêng `csv_to_coo`, và **`81.5 MiB`** (`0.013 s`) khi nạp lại từ `.npz` qua `load_csr()`. Trên GUI, các ngưỡng dung lượng tệp (`256 MiB` CSV, `512 MiB` `.npz` giải nén) đóng vai trò biện pháp phòng vệ đầu vào (heuristic input safeguards), không thay thế số đo RSS cô lập.
+- **So sánh Dense vs. Sparse trên GUI — ĐÃ TRIỂN KHAI:** Tab 3 (`3. Dense vs CSR`) tách bạch rõ 4 thành phần: (1) Dense theoretical storage tính bằng công thức $8 \cdot m \cdot n$ bytes ở `float64` (không cấp phát mảng Dense lớn), (2) CSR array storage thực tế (`row_ptr.nbytes + col_idx.nbytes + values.nbytes`), (3) thời gian `matvec` thực đo (CSR vòng lặp Python vs NumPy C/BLAS) chỉ trên ma trận nhỏ ($m \cdot n \le 40{,}000$), và (4) bằng chứng Peak/Current Process RSS của tiến trình GUI (tách biệt với số đo cô lập từng workload tại `reports/baseline_ram.md`).
+- **Kiểm chứng độ đúng trên GUI — ĐÃ TRIỂN KHAI & ĐỒNG BỘ HỢP ĐỒNG:**
+  - `src/gui/app.py::verify_operation_against_reference()` thực hiện kiểm chứng đối chiếu độc lập trên ma trận nhỏ ($m \cdot n \le 40{,}000$, `rtol=1e-9, atol=1e-12`), hiển thị `MATCH` / `MISMATCH` kèm `max_abs_diff`; với ma trận lớn ($m \cdot n > 40{,}000$) hiển thị `N/A — Matrix too large` và không cấp phát Dense.
+  - Tuân thủ nghiêm ràng buộc: không import `tests/reference_dense.py`, không thay thế kết quả CSR bằng kết quả Dense, không hardcode nhãn `Verified`. Đã được đồng bộ chính thức vào `docs/INTEGRATION_CONTRACT.md` §6.
 
 ### 9.2. Các mục hoãn (Không thuộc yêu cầu bắt buộc của rubric)
-- Đánh giá/xử lý `row_sum()` arithmetic overflow (`src/core/csr.py#L91-L97`) — backlog kỹ thuật riêng cho TV4, không chặn tích hợp trừ khi có yêu cầu P0.
+- *(Đã giải quyết)* Xử lý `row_sum()` arithmetic overflow (`src/core/csr.py#L99-L100`) — đã kiểm tra `math.isfinite(total)` và raise `ValueError`, có test kiểm chứng tại `tests/test_csr_matrix.py`.
 - Cơ chế immutability sâu hơn `flags.writeable = False` (giới hạn `setflags(write=True)` đã được ghi nhận trong `src/core/README.md`).
 - Các phép toán bổ sung ngoài 4 phép toán lõi (ví dụ `matmul`, cộng 2 ma trận CSR).
-- Hỗ trợ định dạng file ngoài phạm vi (như Matrix Market) nếu không cần cho I/O đĩa.
+- Hỗ trợ định dạng file ngoài phạm vi (như Matrix Market) ngoài CSV/COO và CSR `.npz`.
 
 ### 9.3. Rủi ro chính & Cách giảm thiểu
 
@@ -241,7 +239,8 @@ flowchart TD
 - [x] Một Nonzero Map thống nhất đọc trực tiếp từ `row_ptr`, `col_idx`, `values` (không `to_dense()`), có nhãn `Complete` / `Complete — Enlarged Markers` / `Disabled` trung thực.
 - [x] Hiển thị tách bạch Dense vs. Sparse (Dense theoretical storage `float64` không cấp phát mảng lớn, CSR array storage, thời gian `matvec` CSR vs NumPy Dense trên ma trận nhỏ, Process RSS khi OS hỗ trợ), kết quả số thực tế, và kiểm chứng độc lập tối giản cho ma trận nhỏ (`MATCH`/`MISMATCH` + `max_abs_diff`; `N/A — Matrix too large` khi $m \cdot n > 40{,}000$; không import `tests/reference_dense.py`).
 - [x] Chuyển trạng thái đúng `docs/INTEGRATION_CONTRACT.md` (`transpose` không ghi đè `input_matrix`, phép toán lỗi/nạp file lỗi/tệp quá lớn không phá state hợp lệ, không lộ kết quả cũ).
-- [ ] Kiểm tra hiển thị trực tiếp trên desktop macOS (`1024×700` và `1280×800`, xác nhận độ tương phản nút `ttk.Button` `clam`) — *chưa thể xác minh trong môi trường headless*.
+- [x] Kiểm thử chấp nhận GUI tự động trên Fedora Linux (Xvfb, Tk 9.0.4, Matplotlib 3.11.2): 10/10 kịch bản chức năng pass, `0` ngoại lệ, `1024×700` và `1280×800` không cắt chữ sau bản sửa bố cục.
+- [ ] Kiểm tra trực tiếp trên desktop thật (Niri Wayland compositor và/hoặc macOS Aqua, xác nhận độ tương phản `ttk.Button` `clam` và tương tác chuột trực tiếp) — *chờ xác nhận thủ công của người dùng*.
 
 ### Performance & Benchmarks
 - [x] Benchmark chạy tái lập được cho cả phân bố **uniform** và **power-law**.

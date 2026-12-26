@@ -27,7 +27,7 @@ AT = A.transpose()           # CSRMatrix(shape=(4, 3), nnz=3)
 AT.row_ptr                   # array([0, 1, 1, 2, 3])
 AT.col_idx                   # array([2, 0, 2])
 AT.values                    # array([2., 5., 7.])
-A.to_dense()                 # chỉ dùng để hiển thị/đối chiếu quy mô nhỏ
+A.to_dense()                 # chỉ dùng để kiểm tra nhanh / test quy mô nhỏ (GUI không gọi hàm này)
 ```
 
 `entries` có thể ở thứ tự bất kỳ. Entry trùng tọa độ được cộng theo thứ tự input, tổng bằng 0 thì bị bỏ.
@@ -73,5 +73,12 @@ A.to_dense()                 # chỉ dùng để hiển thị/đối chiếu quy
 ## Tích hợp
 
 - **TV4 & TV5:** cùng dùng một lớp `CSRMatrix` duy nhất trong `src/core/csr.py` (`from src.core import CSRMatrix`).
-- **TV1 (GUI):** dùng `A.shape`, `A.get`, `A.row_sum`, `A.matvec`, `A.transpose`, và `A.to_dense()` (chỉ cho hiển thị nhỏ).
-- **TV3 (Input):** trả về list `(row, col, value)` hoặc mảng NumPy shape `(m, 3)` rồi gọi `CSRMatrix.from_coo`.
+- **TV1 (GUI):** dùng `A.shape`, `A.nnz`, `A.row_ptr`, `A.col_idx`, `A.values`, `A.get`, `A.row_sum`, `A.matvec`, và `A.transpose`.
+- **TV3 (Input):** trả về list `(row, col, value)` hoặc mảng NumPy shape `(m, 3)` rồi gọi `CSRMatrix.from_coo` (và đọc/ghi trực tiếp CSR `.npz` qua `src/io/csr_store.py`).
+
+### Phân biệt 4 vai trò liên quan đến Dense & Trực quan hóa
+
+1. **Trực quan hóa thưa (`src/gui/heatmap.py`):** đọc trực tiếp `row_ptr`, `col_idx`, `values` — **không** gọi `A.to_dense()`.
+2. **Kiểm chứng đối chiếu Dense (`tests/reference_dense.py` và kiểm chứng nhỏ trên GUI với $m \cdot n \le 40{,}000$):** dựng mảng Dense `float64` độc lập để đối chiếu sai số (`rtol=1e-9, atol=1e-12`), không thay thế kết quả CSR.
+3. **Kiểm tra ma trận nhỏ (`A.to_dense()`):** chỉ là tiện ích gỡ lỗi / kiểm thử cho ma trận nhỏ; có giới hạn tránh OOM và không dùng trong luồng tính toán hay vẽ heatmap.
+4. **Ước lượng bộ nhớ Dense lý thuyết ($8 \cdot m \cdot n$ bytes):** chỉ là công thức phân tích cho `float64`, **không** cấp phát mảng Dense.
