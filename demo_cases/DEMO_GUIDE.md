@@ -16,7 +16,8 @@ Tài liệu này đi kèm 5 tệp dữ liệu chuẩn trong thư mục `demo_cas
 > **Lưu ý thuật ngữ bộ nhớ:** Phân biệt rạch ròi 3 đại lượng:
 > 1. **CSR Array Storage:** `row_ptr.nbytes + col_idx.nbytes + values.nbytes` (dung lượng 3 mảng CSR).
 > 2. **Dense Theoretical Storage:** `rows × cols × 8 bytes` (giả định `float64`, chỉ tính riêng mảng giá trị, chưa tính overhead runtime).
-> 3. **Actual Process RSS:** Bộ nhớ tiến trình thực tế — **Python GUI hiện tại không đo chỉ số này** (chỉ có trong quy trình benchmark của TV4).
+> 3. **Actual Process RSS:** Bộ nhớ tiến trình thực tế — trên macOS/Linux, Tab 3 (`Dense vs CSR`) hiển thị Peak Process RSS của tiến trình GUI qua `resource.getrusage` (tích lũy từ lúc khởi chạy ứng dụng, không thuộc riêng ma trận đang nạp; tách biệt hoàn toàn với CSR Array Storage); số đo cô lập từng tiến trình cho pipeline quy mô lớn nằm tại `reports/baseline_ram.md` và `reports/benchmark_report.md`.
+> 4. **Kiểm chứng đối chiếu độc lập trên GUI:** Với ma trận nhỏ ($m \cdot n \le 40{,}000$), GUI đối chiếu tự động kết quả CSR với phép tính Dense độc lập (`rtol=1e-9, atol=1e-12`) và hiển thị `MATCH` / `MISMATCH` + `max_abs_diff`; với ma trận lớn ($m \cdot n > 40{,}000$) hiển thị `N/A — Matrix too large` và không bao giờ cấp phát Dense.
 
 ---
 
@@ -149,12 +150,12 @@ Ký hiệu: $m = n_{\text{rows}}$, $n = n_{\text{cols}}$, $\text{nnz} = \text{le
    - `get(0, 5) = 2.5`, `get(0, 0) = 0`
    - `row_sum(0) = 4` (từ `(0, 5)=2.5` và `(0, 42000)=1.5`)
    - `row_sum(1) = 10` (từ `(1, 100)=3` và `(1, 99999)=7`)
-   - Nonzero Map (`src/gui/heatmap.py`): `Complete` (`plotted_points = 1,200 / 1,200`; lưới ô `0` được bỏ qua vì `total_cells = 10^10 > 5,000`).
+   - Nonzero Map (`src/gui/heatmap.py`): **`Complete — Enlarged Markers`** (`plotted_points = 1,200 / 1,200`; lưới ô `0` được bỏ qua vì `total_cells = 10^10 > 5,000`, toàn bộ `1,200` phần tử khác `0` được vẽ bằng điểm phóng to tối thiểu `14–18 pt²` kèm thông báo tường minh không theo tỉ lệ ô thật).
 7. **Điều cần nhấn mạnh khi thuyết trình:**
    - Ma trận Dense `100k × 100k` `float64` đòi hỏi **80 GB (≈ 74.5 GiB)** chỉ riêng mảng dữ liệu — vượt xa RAM máy cá nhân, trong khi CSR chỉ tốn **819 KB** và **không bao giờ gọi `to_dense()`**.
 8. **Câu hỏi giảng viên hay hỏi:** *"Tại sao `row_ptr` chiếm tới ~800 KB trong tổng 819 KB dù chỉ có 1,200 phần tử khác 0?"*
 9. **Câu trả lời ngắn gọn:** Vì `row_ptr` có độ dài `m + 1 = 100,001` (`800,008 B`), phụ thuộc vào số hàng `m` ngay cả khi nhiều hàng rỗng. Đây là đánh đổi có chủ đích của CSR để truy cập ranh giới từng hàng trong $O(1)$.
-10. **Giới hạn hiện tại [Đã kiểm chứng trong `src/gui/heatmap.py#L72-L78`]:** Dù cả 1,200 tọa độ đều được truyền vào `ax.scatter()`, công thức `marker_size` co theo `fig_width / n_cols` khiến các điểm trở nên siêu nhỏ (sub-pixel) ở quy mô `100,000 × 100,000` (tất cả tọa độ đều có mặt trong bản vẽ nhưng khó phân biệt từng điểm bằng mắt thường).
+10. **Lưu ý trực quan hóa [Đã kiểm chứng trong `src/gui/heatmap.py#L130-L148`, `#L342-L369`]:** Vì kích thước `100,000 × 100,000` có kích thước ô ước lượng nhỏ hơn ngưỡng đọc `3.0 pt`, `draw_heatmap()` tự động chuyển sang chế độ **`Complete — Enlarged Markers`** (`marker_area = max(14.0, 18.0) pt²`) để mọi phần tử khác `0` đều nhìn rõ, kèm banner cảnh báo rằng kích thước điểm đã được phóng to và không phản ánh tỉ lệ ô thật.
 
 ---
 

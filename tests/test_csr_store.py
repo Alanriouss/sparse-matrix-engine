@@ -120,34 +120,75 @@ def test_any_damaged_byte_is_caught(tmp_path):
 @pytest.mark.parametrize(
     "change",
     [
-        # Invalid format_version
+        # 1. Missing required fields
+        {"format_version": None},
+        {"n_rows": None},
+        {"n_cols": None},
+        {"nnz": None},
+        {"row_ptr": None},
+        {"col_idx": None},
+        {"values": None},
+
+        # 2. Invalid format_version
         {"format_version": "wrong-version"},
         {"format_version": np.array(["csr-npz-1"])},
         {"format_version": np.array([["csr-npz-1"]])},
 
-        # Invalid metadata dtype
+        # 3. Invalid metadata dtype & shape
         {"n_rows": np.int32(3)},
         {"n_cols": np.int32(3)},
         {"nnz": np.int32(5)},
-
-        # Invalid metadata shape
         {"n_rows": np.array([3], dtype=np.int64)},
         {"n_cols": np.array([3], dtype=np.int64)},
         {"nnz": np.array([5], dtype=np.int64)},
+
+        # 4. Incorrect array dtypes (must not silently coerce)
+        {"row_ptr": SMALL.row_ptr.astype(np.int32)},
+        {"col_idx": SMALL.col_idx.astype(np.int32)},
+        {"values": SMALL.values.astype(np.float32)},
+
+        # 5. nnz metadata mismatch
+        {"nnz": np.int64(4)},
+        {"nnz": np.int64(6)},
+
+        # 6. Invalid CSR invariants inside NPZ
+        {"row_ptr": np.array([0, 3, 2, 5], dtype=np.int64)},                     # decreasing row_ptr
+        {"col_idx": np.array([2, 0, 1, 0, 2], dtype=np.int64)},                  # unsorted col_idx in row 0
+        {"col_idx": np.array([0, 0, 1, 0, 2], dtype=np.int64)},                  # duplicate col_idx in row 0
+        {"values": np.array([2.0, 0.0, 3.0, 1.0, 4.0], dtype=np.float64)},       # zero stored value
+        {"values": np.array([2.0, np.nan, 3.0, 1.0, 4.0], dtype=np.float64)},    # NaN stored value
+        {"values": np.array([2.0, np.inf, 3.0, 1.0, 4.0], dtype=np.float64)},    # inf stored value
     ],
 )
 def test_wrong_content(tmp_path, change):
     fields = {
         "format_version": "csr-npz-1",
-        "n_rows": 3,
-        "n_cols": 3,
-        "nnz": 5,
+        "n_rows": np.int64(3),
+        "n_cols": np.int64(3),
+        "nnz": np.int64(5),
         "row_ptr": SMALL.row_ptr,
         "col_idx": SMALL.col_idx,
         "values": SMALL.values,
         **change,
     }
     path = tmp_path / "bad.npz"
-    np.savez(path,**{name: value for name, value in fields.items() if value is not None},)
+    np.savez(path, **{name: value for name, value in fields.items() if value is not None})
+    with pytest.raises(ValueError):
+        load_csr(path)
+
+
+def test_pickle_object_array_is_rejected(tmp_path):
+    """Files containing pickled object arrays must be rejected (allow_pickle=False)."""
+    path = tmp_path / "pickled.npz"
+    np.savez(
+        path,
+        format_version="csr-npz-1",
+        n_rows=np.int64(1),
+        n_cols=np.int64(1),
+        nnz=np.int64(1),
+        row_ptr=np.array([0, 1], dtype=np.int64),
+        col_idx=np.array([0], dtype=np.int64),
+        values=np.array([{"evil": 1}], dtype=object),
+    )
     with pytest.raises(ValueError):
         load_csr(path)

@@ -28,7 +28,7 @@ pip install -r requirements.txt
 The GUI uses a **two-zone workbench layout**:
 
 - **Header:** application title, active matrix badge (`Input A` or `Result Aᵀ`), current source path, and the **Demo Scenario** selector.
-- **Left Controls Pane:** inline load-error banner, **File & Data Input** actions (**Mở CSV...**, **Mở CSR...**, **Lưu CSR...**) with inline I/O feedback and collapsible COO text input, 4 CSR operation buttons with dynamic parameter fields, Run / Reset actions, and a compact **Result Box** showing operation output, execution time (`time.perf_counter()`), or errors.
+- **Left Controls Pane:** inline load-error banner, **File & Data Input** actions (**Mở CSV...**, **Mở CSR...**, **Lưu CSR...**) with inline I/O feedback and collapsible COO text input, 4 CSR operation buttons with dynamic parameter fields, Run / Reset actions, and a compact **Result Box** showing operation output, execution time (`time.perf_counter()`), independent reference verification (`MATCH` / `MISMATCH` / `N/A — Matrix too large`), or errors.
 - **Right Main Workspace:** 4-metric **KPI Strip** (Dimensions, NNZ, Density, CSR Array Storage) above three workspace tabs:
   1. **Nonzero Pattern**
   2. **CSR Inspector**
@@ -69,15 +69,26 @@ The **ĐẦU VÀO & LƯU TỆP** section provides three file actions plus Demo S
    - **Enlarged Markers (`Complete — Enlarged Markers`):** `nnz <= 5,000` when the full zero grid would be unreadable (large sparse or extreme aspect ratio); plots all actual nonzero coordinates with enlarged markers and an explicit notice.
    - **Disabled (`Disabled`):** `nnz > 5,000`; plots `0` points and states the reason clearly while all CSR operations, CSR Inspector, and Storage remain usable.
 2. **CSR Inspector + Row Tracer:** displays exact `dtype` and `len` for `row_ptr`, `col_idx`, and `values` with selected-index-aware bounded previews for large arrays. Row Tracer inspects any valid row `i` (`[row_ptr[i] : row_ptr[i+1])`), handles empty rows, and highlights the traced row on the Nonzero Pattern.
-3. **Dense vs CSR Storage:** compares `CSR Array Storage` (`row_ptr.nbytes + col_idx.nbytes + values.nbytes`) against `Dense Theoretical Storage` (`8 * n_rows * n_cols`, `float64`, zero dense allocation), showing memory saved or additional storage, compression ratio, and a shared linear or `log10` bar scale.
+3. **Dense vs CSR Storage & Runtime Evidence:**
+   - Compares **CSR Array Storage** (`row_ptr.nbytes + col_idx.nbytes + values.nbytes`) against **Dense Theoretical Storage** (`8 * n_rows * n_cols`, `float64`, zero dense allocation), showing concise primary labels (e.g., `74.5 GiB`) with exact byte counts underneath, memory saved/additional storage, compression ratio, and a shared linear or `log10` bar scale.
+   - **Small-Matrix Dense vs CSR `matvec` Timing (`m × n <= 40,000`):** after verifying numerical agreement (`rtol=1e-9, atol=1e-12`) on the same matrix and vector, measures warm-up + 5-run median wall-clock time for the project's custom Python CSR loop vs. NumPy's optimized C/BLAS `D @ x`. For larger matrices (`m × n > 40,000`), displays `N/A — Matrix too large` and never allocates a Dense matrix.
+   - **Process RSS Display:** when supported by the OS (`resource.getrusage` on macOS/Linux), displays the GUI process **Peak Process RSS** (and **Current Process RSS** on Linux via `/proc/self/statm`), explicitly labelled as *peak since application launch; not memory attributable exclusively to the currently loaded matrix*. On unsupported platforms (such as Windows, where `resource` is unavailable), displays an explicit unavailable notice. Isolated per-workload RSS measurements live in `reports/baseline_ram.md` and `reports/benchmark_report.md`.
+
+## Reference Correctness Verification
+
+- Every completed operation (`get`, `row_sum`, `matvec`, `transpose`) on a small matrix (`m × n <= 40,000`) is independently checked against a locally built `float64` dense array (without importing `tests/reference_dense.py` and without replacing the CSR result).
+- Displays `MATCH` or `MISMATCH` with `max_abs_diff` under `rtol=1e-9, atol=1e-12`.
+- Matrices with `m × n > 40,000` display `N/A — Matrix too large` without densifying. Unsupported operations never return `MATCH`.
 
 ## Data, State, and Limitations
 
 - The application starts with no matrix loaded (`input_matrix = None`).
 - `Input A` and `Result Aᵀ` are kept separate via `MatrixState`: after `transpose()`, the workspace displays `Result Aᵀ`, a notice reminds the user that subsequent operations still execute on the original `Input A`.
+- **Heuristic input safeguards:** before loading, the GUI enforces configurable pre-load size limits (`256 MiB` CSV, `512 MiB` uncompressed `.npz` ZIP entries, `5M` COO text chars) and catches `MemoryError` / `OverflowError`. These are heuristic input safeguards (not a hard guarantee that total process RAM stays below 1 GiB).
 - A failed CSV/COO or CSR NPZ load shows an inline error banner and preserves the previous valid matrix and result.
 - A failed operation clears any previous result, restores `Input A`, and displays the error in the Result Box.
-- **Storage disclaimer:** Dense vs CSR figures represent theoretical array storage only — **not** total process RAM (Peak RSS). Measured RSS benchmarks live under `benchmarks/` and `reports/`.
+- **Storage & RSS distinction:** CSR Array Storage, Dense Theoretical Storage, Current Process RSS, and Peak Process RSS are always reported separately.
+- **Platform & verification note:** colored buttons use `ttk.Button` on the `clam` theme (with a dark-text fallback if `clam` is unavailable) to avoid macOS Aqua white-on-white contrast issues. Automated tests (`tests/test_gui_*.py`) run headlessly; live macOS desktop rendering and Windows platform behavior are not verified by headless tests.
 
 ## Demo Cases (`demo_cases/`)
 

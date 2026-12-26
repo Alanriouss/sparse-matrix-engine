@@ -122,7 +122,10 @@ def _make_headless_app() -> SparseMatrixApp:
     app.result_accent_bar = _DummyWidget()
     app.result_text = _DummyWidget()
     app.result_time_label = _DummyWidget()
+    app.result_verify_label = _DummyWidget()
     app.kpi_values = {k: _DummyWidget() for k in ("dimensions", "nnz", "density", "csr_storage")}
+    app.kpi_sub_values = {k: _DummyWidget() for k in ("dimensions", "nnz", "density", "csr_storage")}
+    app._last_dense_bench = None
     app.viz_status_label = _DummyWidget()
     app.empty_stage_label = _DummyWidget()
     app.tab_buttons = {
@@ -148,8 +151,11 @@ def _make_headless_app() -> SparseMatrixApp:
     app.st_dense_formula = _DummyWidget()
     app.st_delta_heading = _DummyWidget()
     app.st_delta_val = _DummyWidget()
+    app.st_delta_sub = _DummyWidget()
     app.st_ratio_val = _DummyWidget()
     app.st_explanation_label = _DummyWidget()
+    app.st_rss_label = _DummyWidget()
+    app.st_timing_label = _DummyWidget()
     app._storage_bar_state = {"csr_ratio": 0.0, "dense_ratio": 0.0, "csr_color": ""}
     app._draw_storage_bars = lambda: None
     app.tracer_bar = _DummyWidget()

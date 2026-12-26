@@ -1,7 +1,7 @@
-# Algorithm Analysis – `matvec` and `transpose` (Week 1)
+# Algorithm Analysis – CSR Core Operations (`matvec` and `transpose`)
 
-> **Status:** `DRAFT — Week 1 Algorithm Analysis`
-> Tài liệu phân tích kỹ thuật cấp thành viên (TV5), **không phải** quy ước chuẩn toàn dự án (xem `MATRIX_CONVENTIONS.md` cho quy ước chung). Có thể được cập nhật trong Week 2 khi tích hợp và hoàn thiện chi tiết.
+> **Status:** `VERIFIED — Synchronized with final-rc implementation`
+> Tài liệu phân tích độ phức tạp cho lõi CSR (`src/core/csr.py`, `src/core/_validation.py`). Đối chiếu quy ước chung tại `MATRIX_CONVENTIONS.md` và hợp đồng tích hợp tại `docs/INTEGRATION_CONTRACT.md`.
 
 Notation: `n_rows`, `n_cols`, `nnz` = number of stored nonzeros.
 
@@ -24,6 +24,14 @@ Implemented in `CSRMatrix.matvec()` (`src/core/csr.py`) using `check_vector_1d()
 Comparison with dense: dense SpMV is O(n_rows · n_cols). For sparse matrices
 (`nnz ≪ n_rows · n_cols`) CSR `matvec` is asymptotically much faster and
 requires much less memory, even including the O(n_cols) vector validation pass.
+
+**Algorithmic complexity vs. implementation overhead:** While CSR `matvec` is asymptotically
+`O(n_rows + nnz)` vs. Dense `O(n_rows · n_cols)`, our `CSRMatrix.matvec()` executes an explicit
+Python loop (~0.2 µs/NNZ in benchmarks), whereas NumPy's dense `D @ x` delegates to compiled
+native C/BLAS kernels. Consequently, on small matrices (e.g., `1,000 × 1,000` at 1% or 60% density),
+NumPy Dense is faster in wall-clock time despite doing more arithmetic operations; CSR's decisive
+advantage at large scale (`100k × 100k`, `1M NNZ`) is memory feasibility (`16.8 MB` vs. `80 GB` dense)
+and linear `O(n_rows + nnz)` scaling (verified in `reports/benchmark_report.md`).
 
 Dimension check: `len(x) != n_cols` raises `ValueError` before any CSR work.
 
@@ -76,6 +84,6 @@ Status legend: **Verified** (confirmed in current source and passing tests),
 - [x] **Verified** — Unsorted COO input handled via stable sort before assembling (`src/core/conversion.py::_sort_coo_entries`, `tests/test_conversion.py`).
 - [x] **Verified** — Empty matrix with valid positive dimensions (`n_rows >= 1`, `n_cols >= 1`, `nnz == 0`) and all-zero-rows cases handled; `0×0` / `0×n` / `m×0` rejected with `ValueError` (`src/core/_validation.py`, `src/io/reader.py`, `tests/test_conversion.py`, `tests/test_csr_matrix.py`, `tests/test_reader.py`).
 - [x] **Verified** — `get(i, j)` raises `IndexError` on out-of-range or non-integer/bool indices, returns `0.0` for missing entries (`src/core/csr.py::get`, `tests/test_csr_matrix.py`).
-- [x] **Verified** — `row_sum(i)` works for empty rows (returns `0.0`) and raises `IndexError` on invalid row indices (`src/core/csr.py::row_sum`, `tests/test_csr_matrix.py`).
+- [x] **Verified** — `row_sum(i)` works for empty rows (returns `0.0`), raises `IndexError` on invalid row indices, and raises `ValueError` on `float64` overflow (`src/core/csr.py::row_sum`, `tests/test_csr_matrix.py`).
 - [x] **Verified** — `dtype`: `row_ptr`/`col_idx` are `int64`, `values` are `float64` (`src/core/conversion.py`, `src/core/csr.py::_frozen_array`, `tests/test_conversion.py`, `tests/test_csr_matrix.py`).
-- [ ] **Deferred (Week 2)** — End-to-end GUI integration with `src/io/reader.py` and `CSRMatrix` (GUI currently runs Week 1 `MockCSR` prototype).
+- [x] **Verified** — End-to-end GUI integration with `src/io/reader.py`, `src/io/csr_store.py`, and `CSRMatrix` (`src/gui/app.py`, `src/gui/state.py`, `src/gui/heatmap.py`, verified by headless GUI tests `tests/test_gui_*.py`; historical Week 1 prototype backend was removed in Cleanup 1).

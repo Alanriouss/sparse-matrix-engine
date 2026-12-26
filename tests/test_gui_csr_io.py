@@ -275,3 +275,55 @@ def test_gui_persistence_never_calls_to_dense(tmp_path: Path, monkeypatch):
     assert app._save_displayed_csr(npz_path) is True
     app._load_csr_from_npz(npz_path)
     assert app.matrix_state.input_matrix == m1
+
+
+# 10. B2: Oversized / MemoryError / OverflowError loads preserve previous MatrixState
+@pytest.mark.parametrize("exc_cls", [MemoryError, OverflowError])
+def test_gui_load_memory_and_overflow_errors_preserve_state(tmp_path: Path, monkeypatch, exc_cls):
+    app = _headless_app()
+    m1 = _case01_matrix()
+    app._accept_loaded_matrix(m1, "demo_cases/01_basic_2x3.csv")
+
+    csv_path = tmp_path / "huge.csv"
+    csv_path.write_text("2,3\n0,1,3\n", encoding="utf-8")
+
+    def _raise_exc(*_args, **_kwargs):
+        raise exc_cls("simulated resource limit")
+
+    monkeypatch.setattr(gui_app_module, "load_csr_from_csv", _raise_exc)
+    app._load_from_path(csv_path, display_source=str(csv_path))
+
+    assert app.matrix_state.input_matrix is m1
+    assert app.matrix_state.displayed_matrix is m1
+    assert exc_cls.__name__ in app.load_error_msg.last["text"]
+
+    # Same protection for NPZ loader
+    npz_path = tmp_path / "huge.npz"
+    save_csr(npz_path, m1)
+    monkeypatch.setattr(gui_app_module, "load_csr", _raise_exc)
+    app._load_csr_from_npz(npz_path)
+
+    assert app.matrix_state.input_matrix is m1
+    assert exc_cls.__name__ in app.load_error_msg.last["text"]
+
+
+def test_gui_oversized_csv_and_npz_uncompressed_rejected_before_loading(tmp_path: Path, monkeypatch):
+    app = _headless_app()
+    m1 = _case01_matrix()
+    app._accept_loaded_matrix(m1, "demo_cases/01_basic_2x3.csv")
+
+    csv_path = tmp_path / "too_big.csv"
+    csv_path.write_text("2,3\n0,1,3\n", encoding="utf-8")
+    monkeypatch.setattr(gui_app_module, "MAX_CSV_FILE_BYTES", 5)
+
+    app._load_from_path(csv_path, display_source=str(csv_path))
+    assert app.matrix_state.input_matrix is m1
+    assert "Tệp CSV quá lớn" in app.load_error_msg.last["text"]
+
+    npz_path = tmp_path / "too_big.npz"
+    save_csr(npz_path, m1)
+    monkeypatch.setattr(gui_app_module, "MAX_NPZ_UNCOMPRESSED_BYTES", 10)
+
+    app._load_csr_from_npz(npz_path)
+    assert app.matrix_state.input_matrix is m1
+    assert "giải nén" in app.load_error_msg.last["text"]

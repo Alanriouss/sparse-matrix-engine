@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import math
+import os
+import platform
 import tempfile
 import time
 import tkinter as tk
+import zipfile
 from pathlib import Path
 from tkinter import filedialog, ttk
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - Windows does not ship resource
+    resource = None
 
 import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -72,6 +80,18 @@ PREVIEW_TAIL = 3
 CSR_SMALL_CELL_LIMIT = 12
 ROW_PILL_LIMIT = 8
 DEFAULT_ROW_SLICE_MAX = 8
+
+# Reference verification & safe small-matrix Dense comparison limits (Catalog A13).
+REF_MAX_CELLS = 40_000
+REF_RTOL = 1e-9
+REF_ATOL = 1e-12
+BENCH_TIMING_REPEAT = 5
+
+# Documented GUI input resource guards aligned with the project's 1 GiB RAM budget.
+# CSV->COO materializes Python tuples (~6x expansion); NPZ load peaks at ~2x raw arrays.
+MAX_CSV_FILE_BYTES = 256 * 1024 * 1024
+MAX_NPZ_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_COO_TEXT_CHARS = 5 * 1024 * 1024
 
 
 def _fmt_scalar(val) -> str:
@@ -274,7 +294,275 @@ def format_bytes(num_bytes: int) -> str:
         return f"{sign}{abs_val:,} B (~{sign}{abs_val / (1024 ** 2):.1f} MiB)"
     if abs_val < 1024 ** 4:
         return f"{sign}{abs_val:,} B (~{sign}{abs_val / (1024 ** 3):.1f} GiB)"
-    return f"{sign}{abs_val:,} B (~{sign}{abs_val / (1024 ** 4):.1f} TiB)"
+    if abs_val < 1024 ** 5:
+        return f"{sign}{abs_val:,} B (~{sign}{abs_val / (1024 ** 4):.1f} TiB)"
+    return f"{sign}{abs_val:,} B (~{sign}{abs_val / (1024 ** 5):.1f} PiB)"
+
+
+def format_bytes_short(num_bytes: int) -> str:
+    """Concise primary byte display (e.g. '74.5 GiB') for KPI/Storage cards at 1024–1280px."""
+    value = int(num_bytes)
+    sign = "-" if value < 0 else ""
+    abs_val = abs(value)
+    if abs_val < 1024:
+        return f"{sign}{abs_val:,} B"
+    for unit, scale in (
+        ("PiB", 1024 ** 5),
+        ("TiB", 1024 ** 4),
+        ("GiB", 1024 ** 3),
+        ("MiB", 1024 ** 2),
+        ("KiB", 1024),
+    ):
+        if abs_val >= scale:
+            return f"{sign}{abs_val / scale:.1f} {unit}"
+    return f"{sign}{abs_val:,} B"
+
+
+def get_peak_rss_bytes() -> int | None:
+    """Return actual peak process RSS in bytes via OS resource API, or None if unavailable."""
+    if resource is None:
+        return None
+    try:
+        raw = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if raw <= 0:
+        return None
+    # macOS reports ru_maxrss in bytes; Linux reports kilobytes.
+    return raw if platform.system() == "Darwin" else raw * 1024
+
+
+def get_current_rss_bytes() -> int | None:
+    """Return current process RSS in bytes on Linux (/proc/self/statm), else None."""
+    if platform.system() != "Linux":
+        return None
+    try:
+        parts = Path("/proc/self/statm").read_text(encoding="ascii").split()
+        if len(parts) < 2:
+            return None
+        pages = int(parts[1])
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        rss = pages * page_size
+        return rss if rss > 0 else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _build_independent_dense(matrix: CSRMatrix, max_cells: int = REF_MAX_CELLS) -> np.ndarray:
+    """Build a small float64 dense array directly from CSR arrays (never imports tests/)."""
+    n_rows, n_cols = int(matrix.n_rows), int(matrix.n_cols)
+    if n_rows * n_cols > max_cells:
+        raise ValueError(
+            f"Matrix ({n_rows:,} × {n_cols:,}) exceeds safe reference limit ({max_cells:,} cells)."
+        )
+    dense = np.zeros((n_rows, n_cols), dtype=np.float64)
+    row_ptr = matrix.row_ptr
+    col_idx = matrix.col_idx
+    values = matrix.values
+    for r in range(n_rows):
+        start, end = int(row_ptr[r]), int(row_ptr[r + 1])
+        for k in range(start, end):
+            dense[r, int(col_idx[k])] = float(values[k])
+    return dense
+
+
+def verify_operation_against_reference(
+    matrix: CSRMatrix,
+    op: str,
+    csr_result,
+    *,
+    i: int | None = None,
+    j: int | None = None,
+    x=None,
+    max_cells: int = REF_MAX_CELLS,
+    rtol: float = REF_RTOL,
+    atol: float = REF_ATOL,
+) -> dict:
+    """Independently verify a CSR operation against a small dense reference (m*n <= max_cells).
+
+    Never imports tests/reference_dense.py, never densifies large matrices, and never
+    replaces CSR execution output. Unsupported operations never return MATCH.
+    """
+    supported_ops = ("get", "row_sum", "matvec", "transpose")
+    if op not in supported_ops:
+        return {
+            "status": "UNSUPPORTED",
+            "max_abs_diff": None,
+            "rtol": rtol,
+            "atol": atol,
+            "reason": f"Phép toán {op!r} chưa hỗ trợ kiểm chứng đối chiếu.",
+        }
+
+    total_cells = int(matrix.n_rows) * int(matrix.n_cols)
+    if total_cells > max_cells:
+        return {
+            "status": "N/A",
+            "max_abs_diff": None,
+            "rtol": rtol,
+            "atol": atol,
+            "reason": (
+                f"N/A — Matrix too large ({matrix.n_rows:,} × {matrix.n_cols:,} = "
+                f"{total_cells:,} ô > giới hạn {max_cells:,} ô)."
+            ),
+        }
+
+    dense = _build_independent_dense(matrix, max_cells=max_cells)
+
+    if op == "get":
+        if i is None or j is None:
+            raise ValueError("get() reference check requires integer indices i and j.")
+        ref_val = float(dense[int(i), int(j)])
+        actual_val = float(csr_result)
+        diff = abs(actual_val - ref_val)
+        matched = math.isclose(actual_val, ref_val, rel_tol=rtol, abs_tol=atol)
+    elif op == "row_sum":
+        if i is None:
+            raise ValueError("row_sum() reference check requires integer index i.")
+        ref_val = float(np.sum(dense[int(i)]))
+        actual_val = float(csr_result)
+        diff = abs(actual_val - ref_val)
+        matched = math.isclose(actual_val, ref_val, rel_tol=rtol, abs_tol=atol)
+    elif op == "matvec":
+        if x is None:
+            raise ValueError("matvec() reference check requires input vector x.")
+        vec = np.asarray(x, dtype=np.float64)
+        if vec.ndim != 1 or vec.shape[0] != matrix.n_cols:
+            raise ValueError(
+                f"Vector x length {vec.shape} does not match expected ({matrix.n_cols},)."
+            )
+        ref_vec = dense @ vec
+        actual_vec = np.asarray(csr_result, dtype=np.float64)
+        if actual_vec.shape != ref_vec.shape:
+            return {
+                "status": "MISMATCH",
+                "max_abs_diff": float("inf"),
+                "rtol": rtol,
+                "atol": atol,
+                "reason": f"Sai kích thước kết quả: {actual_vec.shape} != {ref_vec.shape}.",
+            }
+        diff = float(np.max(np.abs(actual_vec - ref_vec))) if ref_vec.size > 0 else 0.0
+        matched = bool(np.allclose(actual_vec, ref_vec, rtol=rtol, atol=atol))
+    else:  # transpose
+        if not isinstance(csr_result, CSRMatrix):
+            return {
+                "status": "MISMATCH",
+                "max_abs_diff": float("inf"),
+                "rtol": rtol,
+                "atol": atol,
+                "reason": "Kết quả transpose không phải CSRMatrix.",
+            }
+        ref_t = dense.T
+        if csr_result.shape != ref_t.shape:
+            return {
+                "status": "MISMATCH",
+                "max_abs_diff": float("inf"),
+                "rtol": rtol,
+                "atol": atol,
+                "reason": f"Sai kích thước Aᵀ: {csr_result.shape} != {ref_t.shape}.",
+            }
+        actual_t = _build_independent_dense(csr_result, max_cells=max_cells)
+        diff = float(np.max(np.abs(actual_t - ref_t))) if ref_t.size > 0 else 0.0
+        matched = bool(np.allclose(actual_t, ref_t, rtol=rtol, atol=atol))
+
+    status = "MATCH" if matched else "MISMATCH"
+    return {
+        "status": status,
+        "max_abs_diff": diff,
+        "rtol": rtol,
+        "atol": atol,
+        "reason": f"{status} (max_abs_diff = {diff:.3e}; rtol={rtol:g}, atol={atol:g})",
+    }
+
+
+def benchmark_matvec_dense_vs_csr(
+    matrix: CSRMatrix,
+    x,
+    *,
+    max_cells: int = REF_MAX_CELLS,
+    repeat: int = BENCH_TIMING_REPEAT,
+    rtol: float = REF_RTOL,
+    atol: float = REF_ATOL,
+) -> dict:
+    """Side-by-side NumPy Dense vs custom CSR matvec timing on safe small matrices.
+
+    Verifies numerical correctness before accepting timing results, performs warm-up,
+    and never allocates Dense when m*n > max_cells.
+    """
+    n_rows, n_cols = int(matrix.n_rows), int(matrix.n_cols)
+    total_cells = n_rows * n_cols
+    csr_bytes = int(
+        matrix.row_ptr.nbytes + matrix.col_idx.nbytes + matrix.values.nbytes
+    )
+    dense_theoretical_bytes = 8 * total_cells
+
+    if total_cells > max_cells:
+        return {
+            "available": False,
+            "status": "N/A",
+            "reason": f"N/A — Matrix too large ({n_rows:,} × {n_cols:,} > {max_cells:,} ô).",
+            "csr_bytes": csr_bytes,
+            "dense_bytes": dense_theoretical_bytes,
+            "dense_allocated": False,
+            "csr_median_s": None,
+            "dense_median_s": None,
+            "max_abs_diff": None,
+            "repeat": 0,
+        }
+
+    vec = np.asarray(x, dtype=np.float64)
+    dense = _build_independent_dense(matrix, max_cells=max_cells)
+
+    # Warm-up + correctness check BEFORE accepting timing numbers.
+    y_csr = matrix.matvec(vec)
+    y_dense = dense @ vec
+    diff = float(np.max(np.abs(y_csr - y_dense))) if y_dense.size > 0 else 0.0
+    matched = bool(np.allclose(y_csr, y_dense, rtol=rtol, atol=atol))
+    if not matched:
+        return {
+            "available": False,
+            "status": "MISMATCH",
+            "reason": f"MISMATCH (max_abs_diff = {diff:.3e}) — không chấp nhận số đo thời gian.",
+            "csr_bytes": csr_bytes,
+            "dense_bytes": int(dense.nbytes),
+            "dense_allocated": True,
+            "csr_median_s": None,
+            "dense_median_s": None,
+            "max_abs_diff": diff,
+            "repeat": 0,
+        }
+
+    runs = max(1, int(repeat))
+    csr_times = []
+    dense_times = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        matrix.matvec(vec)
+        csr_times.append(time.perf_counter() - t0)
+
+        t1 = time.perf_counter()
+        _ = dense @ vec
+        dense_times.append(time.perf_counter() - t1)
+
+    csr_times.sort()
+    dense_times.sort()
+    mid = runs // 2
+    csr_med = csr_times[mid] if runs % 2 == 1 else 0.5 * (csr_times[mid - 1] + csr_times[mid])
+    dense_med = (
+        dense_times[mid] if runs % 2 == 1 else 0.5 * (dense_times[mid - 1] + dense_times[mid])
+    )
+
+    return {
+        "available": True,
+        "status": "MATCH",
+        "reason": f"MATCH (max_abs_diff = {diff:.3e}; median/{runs} lần)",
+        "csr_bytes": csr_bytes,
+        "dense_bytes": int(dense.nbytes),
+        "dense_allocated": True,
+        "csr_median_s": csr_med,
+        "dense_median_s": dense_med,
+        "max_abs_diff": diff,
+        "repeat": runs,
+    }
 
 
 def compute_storage_comparison(matrix: CSRMatrix) -> dict:
@@ -317,6 +605,7 @@ def compute_storage_comparison(matrix: CSRMatrix) -> dict:
         outcome = "saved"
         delta_heading = "Bộ nhớ tiết kiệm (Memory Saved)"
         delta_label = format_bytes(memory_saved_bytes)
+        delta_short_label = format_bytes_short(memory_saved_bytes)
         explanation = (
             f"CSR tiết kiệm {format_bytes(memory_saved_bytes)} (nhỏ hơn {ratio_text} so với Dense float64 lý thuyết) "
             f"vì chi phí lưu {nnz:,} phần tử khác 0 cùng row_ptr ({row_ptr_bytes:,} B) thấp hơn lưu toàn bộ "
@@ -327,6 +616,7 @@ def compute_storage_comparison(matrix: CSRMatrix) -> dict:
         extra_bytes = abs(memory_saved_bytes)
         delta_heading = "CSR tốn thêm (Additional Storage)"
         delta_label = f"+{format_bytes(extra_bytes)}"
+        delta_short_label = f"+{format_bytes_short(extra_bytes)}"
         explanation = (
             f"CSR tốn thêm {format_bytes(extra_bytes)} so với Dense float64 lý thuyết (tỉ số nén {ratio_text}) "
             f"vì tổng chi phí metadata row_ptr ({row_ptr_bytes:,} B) và col_idx ({col_idx_bytes:,} B) "
@@ -336,6 +626,7 @@ def compute_storage_comparison(matrix: CSRMatrix) -> dict:
         outcome = "equal"
         delta_heading = "Chênh lệch bộ nhớ (Equal Storage)"
         delta_label = "0 B (bằng nhau)"
+        delta_short_label = "0 B"
         explanation = (
             f"CSR và Dense float64 lý thuyết dùng đúng bằng nhau ({format_bytes(csr_bytes)}, tỉ số nén 1.00×)."
         )
@@ -359,10 +650,13 @@ def compute_storage_comparison(matrix: CSRMatrix) -> dict:
         "compression_ratio": compression_ratio,
         "compression_ratio_label": ratio_text,
         "csr_label": format_bytes(csr_bytes),
+        "csr_short_label": format_bytes_short(csr_bytes),
         "dense_label": format_bytes(dense_bytes),
+        "dense_short_label": format_bytes_short(dense_bytes),
         "outcome": outcome,
         "delta_heading": delta_heading,
         "delta_label": delta_label,
+        "delta_short_label": delta_short_label,
         "scale_mode": scale_mode,
         "scale_label": scale_label,
         "csr_bar_ratio": csr_bar_ratio,
@@ -399,6 +693,7 @@ def compute_matrix_metrics(matrix: CSRMatrix) -> dict:
         "density": format_density(matrix.nnz, n_rows, n_cols),
         "csr_bytes": csr_bytes,
         "csr_storage_label": format_bytes(csr_bytes),
+        "csr_storage_short_label": format_bytes_short(csr_bytes),
     }
 
 
@@ -441,17 +736,71 @@ def discover_demo_scenarios(demo_dir: Path = DEMO_DIR) -> list[tuple[str, Path]]
     return available
 
 
-def load_csr_from_csv(path: str | Path) -> CSRMatrix:
-    """Official CSV -> COOData -> CSRMatrix pipeline."""
+def check_csv_file_budget(
+    path: str | Path, max_bytes: int | None = None
+) -> None:
+    """Apply a heuristic CSV file-size safeguard before reading into Python tuple lists.
+
+    Note: this is a pre-load input safeguard, not a strict guarantee that total process
+    RAM stays below 1 GiB (actual RAM also depends on line count and Python object overhead).
+    """
+    limit = MAX_CSV_FILE_BYTES if max_bytes is None else max_bytes
+    file_size = Path(path).stat().st_size
+    if file_size > limit:
+        raise ValueError(
+            f"Tệp CSV quá lớn ({format_bytes_short(file_size)} > ngưỡng bảo vệ đầu vào "
+            f"{format_bytes_short(limit)}). Đây là giới hạn heuristic để tránh tràn RAM sớm "
+            "khi nạp danh sách tuple Python; hãy dùng định dạng .npz hoặc CLI benchmark."
+        )
+
+
+def check_npz_uncompressed_budget(
+    path: str | Path, max_uncompressed_bytes: int | None = None
+) -> None:
+    """Apply a heuristic safeguard on total uncompressed ZIP entry sizes before loading NPZ.
+
+    Compressed file size alone cannot indicate memory requirements, and this pre-load
+    limit is a heuristic input safeguard rather than a strict total-RAM guarantee.
+    """
+    limit = MAX_NPZ_UNCOMPRESSED_BYTES if max_uncompressed_bytes is None else max_uncompressed_bytes
+    p = Path(path)
+    if not p.is_file():
+        return  # Let load_csr() raise the standard OSError (FileNotFoundError / IsADirectoryError).
+    try:
+        with zipfile.ZipFile(p, "r") as zf:
+            total_uncompressed = sum(info.file_size for info in zf.infolist())
+    except zipfile.BadZipFile:
+        return  # Let load_csr() raise its standard ValueError for malformed NPZ.
+    if total_uncompressed > limit:
+        raise ValueError(
+            f"Nội dung giải nén của tệp .npz quá lớn ({format_bytes_short(total_uncompressed)} > "
+            f"ngưỡng bảo vệ đầu vào {format_bytes_short(limit)} — giới hạn heuristic, không phải "
+            "bảo chứng tuyệt đối cho tổng RAM tiến trình)."
+        )
+
+
+def load_csr_from_csv(
+    path: str | Path, max_csv_bytes: int | None = None
+) -> CSRMatrix:
+    """Official CSV -> COOData -> CSRMatrix pipeline with pre-load size guard."""
+    check_csv_file_budget(path, max_bytes=max_csv_bytes)
     coo = read_coo(path)
     return CSRMatrix.from_coo(coo.n_rows, coo.n_cols, coo.entries)
 
 
-def load_csr_from_coo_text(content: str) -> CSRMatrix:
+def load_csr_from_coo_text(
+    content: str, max_chars: int | None = None
+) -> CSRMatrix:
     """Route COO text through a temporary CSV file and the official read_coo pipeline."""
+    limit = MAX_COO_TEXT_CHARS if max_chars is None else max_chars
     stripped = content.strip()
     if not stripped:
         raise ValueError("Vui lòng nhập dữ liệu COO trước khi nạp.")
+    if len(stripped) > limit:
+        raise ValueError(
+            f"Dữ liệu COO text quá lớn ({len(stripped):,} ký tự > giới hạn {limit:,}). "
+            "Hãy lưu ra tệp CSV hoặc .npz để nạp."
+        )
     with tempfile.TemporaryDirectory(prefix="sparse_matrix_gui_") as temp_dir:
         temp_path = Path(temp_dir) / "coo_input.csv"
         temp_path.write_text(stripped + "\n", encoding="utf-8")
@@ -468,17 +817,12 @@ class SparseMatrixApp(tk.Tk):
         self.minsize(1024, 700)
         self.configure(bg=theme.CANVAS)
 
-        # Keep Tkinter style consistent across platforms.
+        # Keep Tkinter style consistent across platforms (especially macOS Aqua).
         style = ttk.Style(self)
-        if "clam" in style.theme_names():
+        self._using_clam = "clam" in style.theme_names()
+        if self._using_clam:
             style.theme_use("clam")
-        style.configure(
-            "TCombobox",
-            fieldbackground=theme.SURFACE,
-            background=theme.SURFACE,
-            foreground=theme.TEXT_PRIMARY,
-            bordercolor=theme.BORDER_STRONG,
-        )
+        self._configure_ttk_styles(style)
 
         # Matrix state (avoid self.state which shadows tk.Tk.state).
         self.matrix_state = MatrixState()
@@ -493,6 +837,7 @@ class SparseMatrixApp(tk.Tk):
         self._row_hl_source: str = "op"
         self._coo_open = False
         self._demo_map: dict[str, Path] = {}
+        self._last_dense_bench: dict | None = None
 
         # Tkinter variables for inputs & status.
         self.i_var = tk.StringVar()
@@ -509,6 +854,136 @@ class SparseMatrixApp(tk.Tk):
         self._select_op("get")
         self._set_result_box("idle", "Chưa chạy", "Chưa có kết quả. Nạp ma trận, chọn phép toán và bấm Chạy.", "")
         self._refresh_all()
+
+    def _configure_ttk_styles(self, style: ttk.Style):
+        """Configure cross-platform ttk button styles (readable on macOS, Linux, Windows)."""
+        style.configure(
+            "TCombobox",
+            fieldbackground=theme.SURFACE,
+            background=theme.SURFACE,
+            foreground=theme.TEXT_PRIMARY,
+            bordercolor=theme.BORDER_STRONG,
+        )
+        # On native macOS Aqua (if clam were ever unavailable), system buttons ignore custom
+        # background colors, so keep dark foreground text as readable fallback.
+        filled_fg = "#FFFFFF" if self._using_clam else theme.TEXT_PRIMARY
+
+        style.configure(
+            "Accent.TButton",
+            background=theme.ACCENT,
+            foreground=filled_fg,
+            bordercolor=theme.ACCENT,
+            lightcolor=theme.ACCENT,
+            darkcolor=theme.ACCENT_HOVER,
+            focuscolor=theme.ACCENT_HOVER,
+            padding=(12, 7),
+            font=(theme.FONT_FAMILY, 9, "bold"),
+        )
+        style.map(
+            "Accent.TButton",
+            background=[("active", theme.ACCENT_HOVER), ("pressed", theme.ACCENT_HOVER)],
+            foreground=[("disabled", theme.TEXT_SECONDARY), ("active", filled_fg)],
+        )
+
+        style.configure(
+            "Secondary.TButton",
+            background=theme.SURFACE,
+            foreground=theme.TEXT_PRIMARY,
+            bordercolor=theme.BORDER_STRONG,
+            padding=(8, 5),
+            font=(theme.FONT_FAMILY, 9, "bold"),
+        )
+        style.map(
+            "Secondary.TButton",
+            background=[("active", theme.BAND), ("pressed", theme.BAND)],
+            foreground=[("disabled", theme.TEXT_SECONDARY)],
+        )
+
+        style.configure(
+            "Info.TButton",
+            background=theme.INFO_SOFT,
+            foreground=theme.SLATE_BLUE,
+            bordercolor=theme.INFO_BORDER,
+            padding=(8, 5),
+            font=(theme.FONT_FAMILY, 9, "bold"),
+        )
+        style.map(
+            "Info.TButton",
+            background=[("active", theme.BAND), ("pressed", theme.BAND)],
+            foreground=[("disabled", theme.TEXT_SECONDARY)],
+        )
+
+        style.configure(
+            "OpActive.TButton",
+            background=theme.ACCENT,
+            foreground=filled_fg,
+            bordercolor=theme.ACCENT,
+            padding=(8, 5),
+            anchor="w",
+            font=(theme.FONT_MONO, 9, "bold"),
+        )
+        style.map(
+            "OpActive.TButton",
+            background=[("active", theme.ACCENT_HOVER), ("pressed", theme.ACCENT_HOVER)],
+            foreground=[("active", filled_fg)],
+        )
+
+        style.configure(
+            "OpIdle.TButton",
+            background=theme.CANVAS,
+            foreground=theme.TEXT_PRIMARY,
+            bordercolor=theme.BORDER,
+            padding=(8, 5),
+            anchor="w",
+            font=(theme.FONT_MONO, 9, "bold"),
+        )
+        style.map(
+            "OpIdle.TButton",
+            background=[("active", theme.BAND), ("pressed", theme.BAND)],
+            foreground=[("active", theme.TEXT_PRIMARY)],
+        )
+
+        style.configure(
+            "RowActive.TButton",
+            background=theme.INFO_STRONG,
+            foreground=filled_fg,
+            bordercolor=theme.INFO_STRONG,
+            padding=(8, 3),
+            font=(theme.FONT_FAMILY, 8, "bold"),
+        )
+        style.map(
+            "RowActive.TButton",
+            background=[("active", theme.SLATE_BLUE)],
+            foreground=[("active", filled_fg)],
+        )
+
+        style.configure(
+            "RowATActive.TButton",
+            background=theme.SLATE_BLUE,
+            foreground=filled_fg,
+            bordercolor=theme.SLATE_BLUE,
+            padding=(8, 3),
+            font=(theme.FONT_FAMILY, 8, "bold"),
+        )
+        style.map(
+            "RowATActive.TButton",
+            background=[("active", theme.SLATE_BLUE)],
+            foreground=[("active", filled_fg)],
+        )
+
+        style.configure(
+            "RowIdle.TButton",
+            background=theme.SURFACE,
+            foreground=theme.TEXT_PRIMARY,
+            bordercolor=theme.BORDER_STRONG,
+            padding=(8, 3),
+            font=(theme.FONT_FAMILY, 8, "bold"),
+        )
+        style.map(
+            "RowIdle.TButton",
+            background=[("active", theme.BAND)],
+            foreground=[("active", theme.TEXT_PRIMARY)],
+        )
 
     # ------------------------------------------------------------------
     # Layout construction
@@ -700,52 +1175,27 @@ class SparseMatrixApp(tk.Tk):
         for col_idx in range(3):
             file_row.columnconfigure(col_idx, weight=1, uniform="io_btn")
 
-        tk.Button(
+        ttk.Button(
             file_row,
             text="Mở CSV...",
             command=self._browse_csv,
-            bg=theme.SURFACE,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BAND,
-            activeforeground=theme.TEXT_PRIMARY,
-            relief="solid",
-            bd=1,
-            padx=6,
-            pady=4,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            style="Secondary.TButton",
             cursor="hand2",
         ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
-        tk.Button(
+        ttk.Button(
             file_row,
             text="Mở CSR...",
             command=self._browse_csr,
-            bg=theme.SURFACE,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BAND,
-            activeforeground=theme.TEXT_PRIMARY,
-            relief="solid",
-            bd=1,
-            padx=6,
-            pady=4,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            style="Secondary.TButton",
             cursor="hand2",
         ).grid(row=0, column=1, sticky="ew", padx=2)
 
-        self.save_csr_btn = tk.Button(
+        self.save_csr_btn = ttk.Button(
             file_row,
             text="Lưu CSR...",
             command=self._browse_save_csr,
-            bg=theme.INFO_SOFT,
-            fg=theme.SLATE_BLUE,
-            activebackground=theme.BAND,
-            activeforeground=theme.TEXT_PRIMARY,
-            disabledforeground=theme.TEXT_SECONDARY,
-            relief="solid",
-            bd=1,
-            padx=6,
-            pady=4,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            style="Info.TButton",
             cursor="hand2",
         )
         self.save_csr_btn.grid(row=0, column=2, sticky="ew", padx=(4, 0))
@@ -807,18 +1257,11 @@ class SparseMatrixApp(tk.Tk):
             bd=1,
         )
         self.coo_text.pack(fill="x", pady=(0, 6))
-        tk.Button(
+        ttk.Button(
             self.coo_drawer,
             text="Nạp COO text",
             command=self._load_coo_text,
-            bg=theme.SURFACE,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BAND,
-            relief="solid",
-            bd=1,
-            padx=10,
-            pady=3,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            style="Secondary.TButton",
             cursor="hand2",
         ).pack(anchor="w")
 
@@ -852,20 +1295,14 @@ class SparseMatrixApp(tk.Tk):
         op_grid.columnconfigure(0, weight=1)
         op_grid.columnconfigure(1, weight=1)
 
-        self.op_buttons: dict[str, tk.Button] = {}
+        self.op_buttons: dict[str, ttk.Button] = {}
         for idx, op_key in enumerate(OPERATIONS):
             label, short_sub, _, _, _ = OP_META[op_key]
-            btn = tk.Button(
+            btn = ttk.Button(
                 op_grid,
                 text=f"{label}\n{short_sub}",
                 command=lambda k=op_key: self._select_op(k),
-                justify="left",
-                anchor="w",
-                relief="solid",
-                bd=1,
-                padx=8,
-                pady=5,
-                font=(theme.FONT_MONO, 9, "bold"),
+                style="OpIdle.TButton",
                 cursor="hand2",
             )
             btn.grid(
@@ -961,36 +1398,20 @@ class SparseMatrixApp(tk.Tk):
         actions.pack(fill="x")
         actions.columnconfigure(0, weight=1)
 
-        self.run_btn = tk.Button(
+        self.run_btn = ttk.Button(
             actions,
             text="Chạy phép toán",
             command=self._run_operation,
-            bg=theme.ACCENT,
-            fg="#FFFFFF",
-            activebackground=theme.ACCENT_HOVER,
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            padx=12,
-            pady=7,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            style="Accent.TButton",
             cursor="hand2",
         )
         self.run_btn.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
-        tk.Button(
+        ttk.Button(
             actions,
             text="Đặt lại",
             command=self._reset,
-            bg=theme.SURFACE,
-            fg=theme.TEXT_PRIMARY,
-            activebackground=theme.BAND,
-            activeforeground=theme.TEXT_PRIMARY,
-            relief="solid",
-            bd=1,
-            padx=12,
-            pady=6,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            style="Secondary.TButton",
             cursor="hand2",
         ).grid(row=0, column=1, sticky="ew")
 
@@ -1058,8 +1479,22 @@ class SparseMatrixApp(tk.Tk):
             fg=theme.TEXT_SECONDARY,
             font=(theme.FONT_MONO, 8),
             anchor="w",
+            justify="left",
+            wraplength=325,
         )
         self.result_time_label.pack(fill="x", pady=(6, 0))
+
+        self.result_verify_label = tk.Label(
+            sec,
+            text="",
+            bg=theme.SURFACE,
+            fg=theme.SLATE_BLUE,
+            font=(theme.FONT_MONO, 8, "bold"),
+            anchor="w",
+            justify="left",
+            wraplength=325,
+        )
+        self.result_verify_label.pack(fill="x", pady=(2, 0))
 
     def _build_workspace_pane(self, parent):
         ws = tk.Frame(parent, bg=theme.CANVAS)
@@ -1078,6 +1513,7 @@ class SparseMatrixApp(tk.Tk):
         kpi_grid.grid(row=0, column=0, sticky="ew")
 
         self.kpi_values: dict[str, tk.Label] = {}
+        self.kpi_sub_values: dict[str, tk.Label] = {}
         kpi_defs = (
             ("dimensions", "Kích thước (m × n)"),
             ("nnz", "Số phần tử khác 0 (NNZ)"),
@@ -1086,7 +1522,7 @@ class SparseMatrixApp(tk.Tk):
         )
         for col_idx, (key, title) in enumerate(kpi_defs):
             kpi_grid.columnconfigure(col_idx * 2, weight=1)
-            cell = tk.Frame(kpi_grid, bg=theme.SURFACE, padx=14, pady=9)
+            cell = tk.Frame(kpi_grid, bg=theme.SURFACE, padx=12, pady=8)
             cell.grid(row=0, column=col_idx * 2, sticky="nsew")
             tk.Label(
                 cell,
@@ -1101,11 +1537,21 @@ class SparseMatrixApp(tk.Tk):
                 text="—",
                 bg=theme.SURFACE,
                 fg=theme.TEXT_PRIMARY,
-                font=(theme.FONT_MONO, 13, "bold"),
+                font=(theme.FONT_MONO, 12, "bold"),
                 anchor="w",
             )
             val_lbl.pack(fill="x", pady=(2, 0))
+            sub_lbl = tk.Label(
+                cell,
+                text="",
+                bg=theme.SURFACE,
+                fg=theme.TEXT_SECONDARY,
+                font=(theme.FONT_MONO, 7),
+                anchor="w",
+            )
+            sub_lbl.pack(fill="x")
             self.kpi_values[key] = val_lbl
+            self.kpi_sub_values[key] = sub_lbl
             if col_idx < len(kpi_defs) - 1:
                 tk.Frame(kpi_grid, bg=theme.BORDER, width=1).grid(
                     row=0, column=col_idx * 2 + 1, sticky="ns"
@@ -1583,6 +2029,15 @@ class SparseMatrixApp(tk.Tk):
             anchor="w",
         )
         self.st_delta_val.pack(fill="x", pady=(3, 0))
+        self.st_delta_sub = tk.Label(
+            self.st_delta_card,
+            text="",
+            bg=theme.CANVAS,
+            fg=theme.TEXT_SECONDARY,
+            font=(theme.FONT_MONO, 8),
+            anchor="w",
+        )
+        self.st_delta_sub.pack(fill="x", pady=(1, 0))
 
         ratio_card = tk.Frame(
             summary,
@@ -1633,6 +2088,47 @@ class SparseMatrixApp(tk.Tk):
             pady=10,
         )
         self.st_explanation_label.pack(side="left", fill="x", expand=True)
+
+        # 4b. Process RSS & Small-Matrix Dense vs CSR Timing Evidence
+        runtime_card = tk.Frame(
+            self.storage_content,
+            bg=theme.INFO_SOFT,
+            highlightthickness=1,
+            highlightbackground=theme.INFO_BORDER,
+            padx=12,
+            pady=8,
+        )
+        runtime_card.grid(row=4, column=0, sticky="new", pady=(0, 10))
+        tk.Label(
+            runtime_card,
+            text="Bằng chứng Runtime: Process RSS & Thời gian matvec (CSR vs NumPy Dense)",
+            bg=theme.INFO_SOFT,
+            fg=theme.SLATE_BLUE,
+            font=(theme.FONT_FAMILY, 8, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        self.st_rss_label = tk.Label(
+            runtime_card,
+            text="",
+            bg=theme.INFO_SOFT,
+            fg=theme.TEXT_PRIMARY,
+            font=(theme.FONT_MONO, 8),
+            anchor="w",
+            justify="left",
+            wraplength=680,
+        )
+        self.st_rss_label.pack(fill="x", pady=(3, 2))
+        self.st_timing_label = tk.Label(
+            runtime_card,
+            text="Chạy matvec(x) trên ma trận nhỏ (m×n ≤ 40,000) để đo so sánh thời gian CSR vs NumPy Dense.",
+            bg=theme.INFO_SOFT,
+            fg=theme.TEXT_SECONDARY,
+            font=(theme.FONT_MONO, 8),
+            anchor="w",
+            justify="left",
+            wraplength=680,
+        )
+        self.st_timing_label.pack(fill="x")
 
         # 5. Mandatory Disclaimer footer
         disclaimer_wrap = tk.Frame(self.storage_content, bg=theme.SURFACE)
@@ -1747,8 +2243,9 @@ class SparseMatrixApp(tk.Tk):
     def _load_csr_from_npz(self, path: str | Path, display_source: str | None = None):
         source = display_source if display_source is not None else str(path)
         try:
+            check_npz_uncompressed_budget(path)
             new_matrix = load_csr(path)
-        except (OSError, ValueError, TypeError, IndexError) as exc:
+        except (OSError, ValueError, TypeError, IndexError, MemoryError, OverflowError) as exc:
             self._show_load_error(exc)
             return
         self._accept_loaded_matrix(new_matrix, source, pipeline_label="load_csr() (.npz)")
@@ -1817,7 +2314,7 @@ class SparseMatrixApp(tk.Tk):
     def _load_from_path(self, path: Path, display_source: str):
         try:
             new_matrix = load_csr_from_csv(path)
-        except (OSError, UnicodeDecodeError, ValueError, IndexError) as exc:
+        except (OSError, UnicodeDecodeError, ValueError, IndexError, MemoryError, OverflowError) as exc:
             self._show_load_error(exc)
             return
         self._accept_loaded_matrix(new_matrix, display_source)
@@ -1826,7 +2323,7 @@ class SparseMatrixApp(tk.Tk):
         content = self.coo_text.get("1.0", "end-1c")
         try:
             new_matrix = load_csr_from_coo_text(content)
-        except (OSError, UnicodeDecodeError, ValueError, IndexError) as exc:
+        except (OSError, UnicodeDecodeError, ValueError, IndexError, MemoryError, OverflowError) as exc:
             self._show_load_error(exc)
             return
         self._accept_loaded_matrix(new_matrix, "COO text input")
@@ -1844,6 +2341,7 @@ class SparseMatrixApp(tk.Tk):
         self._highlight_row = None
         self._traced_row = None
         self._row_hl_source = "op"
+        self._last_dense_bench = None
         self.row_spin_var.set("0")
         self.i_var.set("")
         self.j_var.set("")
@@ -1888,22 +2386,7 @@ class SparseMatrixApp(tk.Tk):
         self.op_desc_label.configure(text=desc)
 
         for key, btn in self.op_buttons.items():
-            if key == op_key:
-                btn.configure(
-                    bg=theme.ACCENT,
-                    fg="#FFFFFF",
-                    activebackground=theme.ACCENT_HOVER,
-                    activeforeground="#FFFFFF",
-                    highlightbackground=theme.ACCENT,
-                )
-            else:
-                btn.configure(
-                    bg=theme.CANVAS,
-                    fg=theme.TEXT_PRIMARY,
-                    activebackground=theme.BAND,
-                    activeforeground=theme.TEXT_PRIMARY,
-                    highlightbackground=theme.BORDER,
-                )
+            btn.configure(style="OpActive.TButton" if key == op_key else "OpIdle.TButton")
 
         for key, (lbl, entry) in self.param_widgets.items():
             if key in needed:
@@ -1943,8 +2426,10 @@ class SparseMatrixApp(tk.Tk):
         self._hide_load_error()
 
         started = time.perf_counter()
+        self._last_dense_bench = None
         try:
             # Step 2 & 3: parse GUI parameters and call public CSRMatrix API on Input A.
+            ref_kwargs: dict = {}
             if op == "get":
                 i = parse_int_param(self.i_var.get(), "Hàng i")
                 j = parse_int_param(self.j_var.get(), "Cột j")
@@ -1953,6 +2438,7 @@ class SparseMatrixApp(tk.Tk):
                 tag = f"get({i}, {j})"
                 output = f"A[{i}, {j}] = {result:g}"
                 box_kind = "ok"
+                ref_kwargs = {"i": i, "j": j}
             elif op == "row_sum":
                 i = parse_int_param(self.i_var.get(), "Hàng i")
                 result = matrix.row_sum(i)
@@ -1961,6 +2447,7 @@ class SparseMatrixApp(tk.Tk):
                 tag = f"row_sum({i})"
                 output = f"Tổng hàng {i} = {result:g}"
                 box_kind = "ok"
+                ref_kwargs = {"i": i}
             elif op == "matvec":
                 vector = parse_vector_text(self.x_var.get())
                 result = matrix.matvec(vector)
@@ -1970,6 +2457,7 @@ class SparseMatrixApp(tk.Tk):
                     f"Tổng số phần tử kết quả: {len(result):,}"
                 )
                 box_kind = "ok"
+                ref_kwargs = {"x": vector}
             elif op == "transpose":
                 result = matrix.transpose()
                 # Displayed matrix switches from Input A to Result A^T -> clear stale Row Tracer.
@@ -1986,13 +2474,28 @@ class SparseMatrixApp(tk.Tk):
                 raise ValueError(f"Phép toán không được hỗ trợ: {op}")
 
             elapsed = time.perf_counter() - started
-            # Step 4: commit result only after successful execution.
+            # Step 4: commit CSR result first (never replaced by reference calculation).
             self.matrix_state.complete_operation(result)
-            self._set_result_box(box_kind, tag, output, f"Thời gian thực thi: {elapsed:.6f} s")
+
+            # Independent reference check (small matrices m*n <= 40,000 only).
+            ver = verify_operation_against_reference(matrix, op, result, **ref_kwargs)
+            verify_text = f"Kiểm chứng đối chiếu: {ver['reason']}"
+            time_line = f"Thời gian thực thi CSR: {elapsed:.6f} s"
+
+            if op == "matvec":
+                bench = benchmark_matvec_dense_vs_csr(matrix, ref_kwargs["x"])
+                self._last_dense_bench = bench
+                if bench["available"]:
+                    time_line = (
+                        f"CSR median ({bench['repeat']}×): {bench['csr_median_s'] * 1000:.3f} ms  |  "
+                        f"NumPy Dense: {bench['dense_median_s'] * 1000:.3f} ms"
+                    )
+
+            self._set_result_box(box_kind, tag, output, time_line, verify_text=verify_text)
             self._refresh_all()
             self.status_var.set(f"Phép toán {op}() hoàn tất trong {elapsed:.6f} s.")
 
-        except (ValueError, IndexError, TypeError) as exc:
+        except (ValueError, IndexError, TypeError, MemoryError, OverflowError) as exc:
             elapsed = time.perf_counter() - started
             # Do NOT call complete_operation() or begin_operation() again;
             # retain the clean Input A state already set by step 1.
@@ -2002,6 +2505,7 @@ class SparseMatrixApp(tk.Tk):
                 f"{op}() — Lỗi",
                 f"{detail}\nĐã khôi phục hiển thị về Input A.",
                 f"Thất bại sau {elapsed:.6f} s",
+                verify_text="",
             )
             self._refresh_all()
             self.status_var.set(f"Lỗi phép toán {op}(): {detail}")
@@ -2012,6 +2516,7 @@ class SparseMatrixApp(tk.Tk):
         self._highlight_row = None
         self._traced_row = None
         self._row_hl_source = "op"
+        self._last_dense_bench = None
         self.row_spin_var.set("0")
         self.i_var.set("")
         self.j_var.set("")
@@ -2137,16 +2642,22 @@ class SparseMatrixApp(tk.Tk):
 
     def _refresh_kpis(self):
         displayed = self.matrix_state.displayed_matrix
+        sub_map = getattr(self, "kpi_sub_values", {})
         if displayed is None:
             for lbl in self.kpi_values.values():
                 lbl.configure(text="—")
+            for sub in sub_map.values():
+                sub.configure(text="")
             return
 
         metrics = compute_matrix_metrics(displayed)
         self.kpi_values["dimensions"].configure(text=metrics["dimensions"])
         self.kpi_values["nnz"].configure(text=metrics["nnz"])
         self.kpi_values["density"].configure(text=metrics["density"])
-        self.kpi_values["csr_storage"].configure(text=metrics["csr_storage_label"])
+        self.kpi_values["csr_storage"].configure(text=metrics["csr_storage_short_label"])
+        if "csr_storage" in sub_map:
+            exact = f"{metrics['csr_bytes']:,} B" if metrics["csr_bytes"] >= 1024 else ""
+            sub_map["csr_storage"].configure(text=exact)
 
     def _refresh_pattern(self):
         displayed = self.matrix_state.displayed_matrix
@@ -2218,22 +2729,14 @@ class SparseMatrixApp(tk.Tk):
         ).pack(side="left", padx=(0, 6))
 
         if displayed.n_rows <= ROW_PILL_LIMIT:
-            selected_bg = theme.SLATE_BLUE if is_t else theme.INFO_STRONG
+            active_style = "RowATActive.TButton" if is_t else "RowActive.TButton"
             for r in range(displayed.n_rows):
                 is_sel = self._traced_row == r
-                tk.Button(
+                ttk.Button(
                     self.tracer_controls_frame,
                     text=f"Hàng {r}",
                     command=lambda row=r: self._trace_row(row),
-                    bg=selected_bg if is_sel else theme.SURFACE,
-                    fg="#FFFFFF" if is_sel else theme.TEXT_PRIMARY,
-                    activebackground=selected_bg,
-                    activeforeground="#FFFFFF",
-                    relief="solid",
-                    bd=1,
-                    padx=8,
-                    pady=2,
-                    font=(theme.FONT_FAMILY, 8, "bold"),
+                    style=active_style if is_sel else "RowIdle.TButton",
                     cursor="hand2",
                 ).pack(side="left", padx=(0, 4))
         else:
@@ -2248,19 +2751,11 @@ class SparseMatrixApp(tk.Tk):
             )
             spin.pack(side="left", padx=(0, 6))
             spin.bind("<Return>", self._on_trace_spinbox)
-            tk.Button(
+            ttk.Button(
                 self.tracer_controls_frame,
                 text="Truy vết",
                 command=self._on_trace_spinbox,
-                bg=theme.SLATE_BLUE if is_t else theme.INFO_STRONG,
-                fg="#FFFFFF",
-                activebackground=theme.SLATE_BLUE,
-                activeforeground="#FFFFFF",
-                relief="flat",
-                bd=0,
-                padx=9,
-                pady=3,
-                font=(theme.FONT_FAMILY, 8, "bold"),
+                style="RowATActive.TButton" if is_t else "RowActive.TButton",
                 cursor="hand2",
             ).pack(side="left")
 
@@ -2398,15 +2893,16 @@ class SparseMatrixApp(tk.Tk):
         )
         self.storage_scale_label.configure(text=comp["scale_label"], bg=bar_bg)
 
-        self.st_csr_val.configure(text=comp["csr_label"], fg=csr_color)
+        self.st_csr_val.configure(text=comp["csr_short_label"], fg=csr_color)
         self.st_csr_breakdown.configure(
             text=(
-                f"row_ptr: {comp['row_ptr_bytes']:,} B  •  "
-                f"col_idx: {comp['col_idx_bytes']:,} B  •  "
-                f"values: {comp['values_bytes']:,} B"
+                f"Chính xác: {comp['csr_bytes']:,} B  ("
+                f"row_ptr: {comp['row_ptr_bytes']:,} B • "
+                f"col_idx: {comp['col_idx_bytes']:,} B • "
+                f"values: {comp['values_bytes']:,} B)"
             )
         )
-        self.st_dense_val.configure(text=comp["dense_label"])
+        self.st_dense_val.configure(text=comp["dense_short_label"])
         self.st_dense_formula.configure(
             text=f"8 × {comp['n_rows']:,} × {comp['n_cols']:,} = {comp['dense_bytes']:,} B (float64)"
         )
@@ -2419,9 +2915,56 @@ class SparseMatrixApp(tk.Tk):
             else theme.SLATE_BLUE
         )
         self.st_delta_heading.configure(text=comp["delta_heading"])
-        self.st_delta_val.configure(text=comp["delta_label"], fg=outcome_fg)
+        self.st_delta_val.configure(text=comp["delta_short_label"], fg=outcome_fg)
+        if hasattr(self, "st_delta_sub"):
+            exact_delta = (
+                f"{comp['memory_saved_bytes']:+,} B"
+                if comp["memory_saved_bytes"] != 0
+                else "0 B"
+            )
+            self.st_delta_sub.configure(text=f"Chính xác: {exact_delta}")
         self.st_ratio_val.configure(text=comp["compression_ratio_label"])
         self.st_explanation_label.configure(text=comp["explanation"])
+
+        if hasattr(self, "st_rss_label"):
+            peak_rss = get_peak_rss_bytes()
+            cur_rss = get_current_rss_bytes()
+            parts = []
+            if peak_rss is not None:
+                parts.append(
+                    f"Peak Process RSS (tiến trình GUI): {format_bytes_short(peak_rss)} ({peak_rss:,} B)"
+                )
+            else:
+                parts.append(
+                    "Peak Process RSS: không khả dụng trên nền tảng này (xem reports/baseline_ram.md)"
+                )
+            if cur_rss is not None:
+                parts.append(f"Current Process RSS: {format_bytes_short(cur_rss)}")
+            rss_note = (
+                "Peak since application launch; not memory attributable exclusively "
+                "to the currently loaded matrix. Per-workload RSS: reports/baseline_ram.md."
+            )
+            self.st_rss_label.configure(text="  |  ".join(parts) + "\n" + rss_note)
+
+        if hasattr(self, "st_timing_label"):
+            bench = getattr(self, "_last_dense_bench", None)
+            if bench is None:
+                self.st_timing_label.configure(
+                    text=(
+                        "Chạy matvec(x) trên ma trận nhỏ (m×n ≤ 40,000) để so sánh thời gian "
+                        "CSR (vòng lặp Python) vs Dense (NumPy C/BLAS)."
+                    )
+                )
+            elif bench["available"]:
+                self.st_timing_label.configure(
+                    text=(
+                        f"matvec median ({bench['repeat']}×): CSR = {bench['csr_median_s'] * 1000:.3f} ms  vs  "
+                        f"NumPy Dense (C/BLAS) = {bench['dense_median_s'] * 1000:.3f} ms  •  "
+                        f"{bench['reason']} (Dense đã cấp phát: {format_bytes_short(bench['dense_bytes'])})"
+                    )
+                )
+            else:
+                self.st_timing_label.configure(text=f"So sánh thời gian matvec: {bench['reason']}")
 
         self._storage_bar_state = {
             "csr_ratio": comp["csr_bar_ratio"],
@@ -2430,7 +2973,14 @@ class SparseMatrixApp(tk.Tk):
         }
         self._draw_storage_bars()
 
-    def _set_result_box(self, kind: str, tag: str, content: str, time_text: str):
+    def _set_result_box(
+        self,
+        kind: str,
+        tag: str,
+        content: str,
+        time_text: str,
+        verify_text: str = "",
+    ):
         styles = {
             "idle": (theme.CANVAS, theme.BORDER, theme.BORDER, theme.TEXT_SECONDARY),
             "ok": (theme.SUCCESS_SOFT, theme.SUCCESS, theme.SUCCESS, theme.SUCCESS),
@@ -2452,6 +3002,15 @@ class SparseMatrixApp(tk.Tk):
         self.result_text.insert("1.0", content)
         self.result_text.configure(state="disabled")
         self.result_time_label.configure(text=time_text)
+        if hasattr(self, "result_verify_label"):
+            v_fg = (
+                theme.ERROR
+                if "MISMATCH" in verify_text
+                else theme.SUCCESS
+                if "MATCH" in verify_text
+                else theme.SLATE_BLUE
+            )
+            self.result_verify_label.configure(text=verify_text, fg=v_fg)
 
 
 def main():

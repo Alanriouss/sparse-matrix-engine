@@ -1,10 +1,10 @@
 # Kế hoạch Thực thi Tuần 2 — Sparse Matrix Computation Engine
 
-> **Trạng thái:** Kế hoạch thực thi chính thức cho Tuần 2 (cập nhật ngày 18/12/2026)
+> **Trạng thái:** Đã hoàn tất triển khai kỹ thuật trên nhánh `final-rc` (cập nhật ngày 26/12/2026; chờ kiểm chứng desktop macOS thủ công và duyệt merge vào `main`)
 > **Mốc thuyết trình:** 29/12/2026
 > **Hợp đồng tích hợp:** `docs/INTEGRATION_CONTRACT.md`
 > **Quy ước dữ liệu chuẩn:** `MATRIX_CONVENTIONS.md`
-> **Baseline hiện tại:** Nhánh `main` tại commit `df72ca4` (243/243 tests pass)
+> **Lịch sử baseline khởi đầu Tuần 2:** `main` tại `df72ca4` (243 tests) → hiện tại trên `final-rc`: **386 tests pass** (xem mục 10)
 
 ---
 
@@ -50,7 +50,7 @@ Dùng ví dụ đầu vào tọa độ từ tài liệu giảng viên làm **fix
 - **Ma trận và kết quả kỳ vọng:**
   $$A = \begin{bmatrix} 0 & 3 & 0 \\ 2 & 0 & 4 \end{bmatrix}, \qquad Ax = \begin{bmatrix} 18 \\ 38 \end{bmatrix}$$
 
-> **Lưu ý kiểm chứng:** File fixture này **chưa tồn tại** trong `data/sample/` (hiện chỉ có `empty_matrix.csv`, `sample_matrix.csv`, `single_entry.csv`, `special_cases.csv`, `team_matrix.csv` và thư mục `invalid/`). TV3 chịu trách nhiệm tạo/chốt file demo này trong Tuần 2.
+> **Trạng thái kiểm chứng:** File fixture chuẩn này **đã được tạo và kiểm thử** tại `data/sample/demo_2x3.csv` (và bản trình diễn tương đương `demo_cases/01_basic_2x3.csv`), pass round-trip CSV → COO → CSR → NPZ → CSR (`Ax = [18, 38]`) trong `tests/test_csr_store.py`.
 
 ---
 
@@ -77,18 +77,16 @@ Dùng ví dụ đầu vào tọa độ từ tài liệu giảng viên làm **fix
 
 ---
 
-## 3. Hiện trạng Repository (Current Repository Baseline)
+## 3. Hiện trạng Repository (Cập nhật tại Final RC — 26/12/2026)
 
-Kiểm chứng trực tiếp trên nhánh `main` tại commit `df72ca4` (`python -m pytest -q` → **243 passed, 0 failed**):
-
-| Khu vực | File hiện có | Trạng thái thực tế | Lưu ý để không làm lại việc đã xong |
+| Khu vực | File hiện có | Trạng thái thực tế | Ghi chú xác minh |
 |---|---|---|---|
-| **CSR Core & Validation** | `src/core/_validation.py`, `conversion.py`, `csr.py`, `__init__.py` | **Đã hoàn thành & kiểm thử** | Đủ `CSRMatrix`, 7 invariants, `from_coo`, `get`, `row_sum`, `matvec`, `transpose`, `to_dense`. Không viết lại. |
-| **CSV Reader & Fixtures** | `src/io/reader.py`, `data/sample/` (5 file hợp lệ + 12 file `invalid/`) | **Đã hoàn thành cho quy mô nhỏ/vừa** | `read_coo()` đọc file tuần tự từng dòng (`enumerate(f)`), **nhưng vẫn vật chất hóa toàn bộ bộ ba COO trong RAM** vào `COOData.entries` (không phải out-of-core hay memory-bounded); chặn dim `< 1`, giữ nguyên duplicate/zero. Chưa có ghi/đọc CSR trên đĩa và chưa kiểm thử 100k×1M kèm đo RAM. |
-| **Test Suite & Oracle** | `tests/reference_dense.py`, 7 file `tests/test_*.py`, `tests/test_cases.md` | **Đã hoàn thành cho Core & IO hiện có** | 243 tests pass (gồm unit, randomized, đại số, `IO → Core` integration). Chưa có test cho I/O quy mô lớn và GUI state thật. |
-| **GUI** | `src/gui/app.py`, `heatmap.py`, `mock_backend.py`, `README.md` | **Prototype / Mock (Tuần 1)** | Vẫn dùng `MockCSR` và stub `_browse_file()`. Trọng tâm tích hợp của TV1 ở Tuần 2. |
-| **Benchmarks & Reports** | `benchmarks/.gitkeep`, `reports/algo_analysis.md` | **Chưa triển khai benchmark** | `reports/algo_analysis.md` là bản draft Tuần 1 (đã sửa complexity `matvec` & `transpose`); chưa có script benchmark. |
-| **Contract & Quy ước** | `MATRIX_CONVENTIONS.md`, `docs/INTEGRATION_CONTRACT.md` | **Đã chốt (Frozen)** | Giữ nguyên làm chuẩn kiểm tra cho mọi PR Tuần 2. |
+| **CSR Core & Validation** | `src/core/_validation.py`, `conversion.py`, `csr.py`, `__init__.py` | **Hoàn thành & kiểm thử** | Đủ `CSRMatrix`, 7 invariants, bất biến 2 lớp, `from_coo`, `get`, `row_sum` (đã thêm kiểm tra overflow), `matvec` (có kiểm tra overflow), `transpose`, `to_dense`. |
+| **CSV Reader, CSR NPZ & Fixtures** | `src/io/reader.py`, `src/io/csr_store.py`, `data/sample/demo_2x3.csv`, `demo_cases/` (5 kịch bản) | **Hoàn thành & đo RAM 100k×1M** | Hỗ trợ CSV/COO và lưu/mở trực tiếp `.npz` (`allow_pickle=False`, ghi atomic). Đo thực tế macOS: Peak RSS `431.3 MiB` / ngân sách `1 GiB` (`reports/baseline_ram.md`). |
+| **Test Suite & Oracle** | `tests/reference_dense.py`, 13 file `tests/test_*.py`, `tests/test_cases.md` | **Hoàn thành (pass 100%)** | Phủ Core, I/O edge cases, NPZ round-trip & negative validation, và toàn bộ GUI headless tests. |
+| **GUI Workbench** | `src/gui/app.py`, `heatmap.py`, `state.py`, `theme.py`, `README.md` | **Hoàn thành (headless verified; chờ kiểm tra desktop macOS)** | Đã gỡ bỏ hoàn toàn prototype backend Tuần 1; nối trực tiếp `read_coo`, `load_csr`/`save_csr`, `CSRMatrix`; 3 tab (Nonzero Pattern 3 chế độ, CSR Inspector + Row Tracer, Dense vs CSR + Process RSS & timing nhỏ); kiểm chứng `MATCH`/`MISMATCH` cho $m \cdot n \le 40{,}000$; nút dùng `ttk.Button` (`clam`). |
+| **Benchmarks & Reports** | `benchmarks/*.py`, `reports/algo_analysis.md`, `io_design.md`, `baseline_ram.md`, `benchmark_design.md`, `benchmark_report.md`, `benchmark_results.csv`, `figures/*.png` | **Hoàn thành trên nền tảng chính macOS** | Số liệu chính thức đo trên macOS 26.7.3 (Python 3.13.5, NumPy 2.5.4, seed 42, repeat 5) cho 7 ca (uniform/power-law 10k/100k/1M + dense-preferred 60%). |
+| **Contract & Quy ước** | `MATRIX_CONVENTIONS.md`, `docs/INTEGRATION_CONTRACT.md` | **Đã đồng bộ** | Đã bổ sung quy ước NPZ persistence, `row_sum()`/`matvec()` overflow và kiểm chứng đối chiếu ma trận nhỏ trên GUI. |
 
 ---
 
@@ -223,35 +221,36 @@ flowchart TD
 
 ---
 
-## 10. Final Acceptance Checklist
+## 10. Final Acceptance Checklist (Cập nhật 26/12/2026)
 
 ### Core Correctness
-- [ ] Cả 4 phép toán (`get`, `row_sum`, `matvec`, `transpose`) hoạt động chính xác trực tiếp trên CSR (không densify).
-- [ ] Duplicate coordinates cộng dồn theo đúng thứ tự input; tổng bằng `0` và explicit zero bị loại bỏ.
-- [ ] Ma trận rỗng (kích thước dương, `nnz == 0`) và hàng rỗng xử lý đúng.
-- [ ] Đối chiếu với `DenseReference` pass trên toàn bộ test suite (`rtol=1e-9, atol=1e-12`).
+- [x] Cả 4 phép toán (`get`, `row_sum`, `matvec`, `transpose`) hoạt động chính xác trực tiếp trên CSR (không densify).
+- [x] Duplicate coordinates cộng dồn theo đúng thứ tự input; tổng bằng `0` và explicit zero bị loại bỏ.
+- [x] Ma trận rỗng (kích thước dương, `nnz == 0`) và hàng rỗng xử lý đúng.
+- [x] Đối chiếu với `DenseReference` pass trên toàn bộ test suite (`rtol=1e-9, atol=1e-12`).
 
 ### Large-scale I/O & Memory
-- [ ] Hỗ trợ đọc/ghi trên đĩa cho ma trận CSR và vượt qua kiểm thử round-trip.
-- [ ] Đã chạy và xác minh thực tế quy mô tối thiểu **100,000 hàng và 1,000,000 NNZ**.
-- [ ] RAM budget được công bố rõ ràng và đã đo **peak process RSS thực tế** trên toàn bộ pipeline (không chỉ dựa vào `tracemalloc` hay `nbytes`).
-- [ ] Báo cáo đầy đủ và tách bạch: `nnz`, index overhead, CSR array storage (`nbytes`) và actual peak process RSS.
+- [x] Hỗ trợ đọc/ghi trên đĩa cho ma trận CSR (`src/io/csr_store.py`) và vượt qua kiểm thử round-trip + negative validation.
+- [x] Đã chạy và xác minh thực tế quy mô tối thiểu **100,000 hàng và 1,000,000 NNZ**.
+- [x] RAM budget (`1 GiB`) được công bố rõ ràng và đã đo **peak process RSS thực tế** trên toàn bộ pipeline (`431.3 MiB` trên macOS — `reports/baseline_ram.md`).
+- [x] Báo cáo đầy đủ và tách bạch: `nnz`, index overhead, CSR array storage (`nbytes`) và actual peak process RSS.
 
 ### GUI Workbench
-- [ ] Dùng IO parser (`read_coo`) và `CSRMatrix` thật; không còn `MockCSR` trong luồng thực thi chính.
-- [ ] Đủ điều khiển: nạp/chỉnh sửa ma trận (COO text editor đơn giản), chọn phép toán, nhập vector `x` cho `matvec`, `Reset`.
-- [ ] Một Nonzero Map thống nhất đọc trực tiếp từ `row_ptr`, `col_idx`, `values` (không `to_dense()`), có nhãn `Complete` / `Partial` / `Disabled` trung thực.
-- [ ] Hiển thị tách bạch Dense vs. Sparse (Dense theoretical storage `float64` không cấp phát mảng lớn, CSR array storage, thời gian thực thi đo được, bằng chứng RSS khi có sẵn), kết quả số thực tế, và kiểm chứng độc lập tối giản cho ma trận nhỏ (`Match`/`Mismatch` + sai số số học; báo không khả dụng/không chạy với ma trận lớn; không hardcode `Verified`, không import `tests/reference_dense.py`).
-- [ ] Chuyển trạng thái đúng `docs/INTEGRATION_CONTRACT.md` (`transpose` không ghi đè `input_matrix`, phép toán lỗi/nạp file lỗi không phá state hợp lệ, không lộ kết quả cũ).
+- [x] Dùng IO parser (`read_coo`, `load_csr`/`save_csr`) và `CSRMatrix` thật; đã gỡ bỏ hoàn toàn prototype backend Tuần 1.
+- [x] Đủ điều khiển: nạp/chỉnh sửa ma trận (CSV, CSR `.npz`, Demo Scenarios, COO text), chọn phép toán, nhập vector `x` cho `matvec`, `Reset`.
+- [x] Một Nonzero Map thống nhất đọc trực tiếp từ `row_ptr`, `col_idx`, `values` (không `to_dense()`), có nhãn `Complete` / `Complete — Enlarged Markers` / `Disabled` trung thực.
+- [x] Hiển thị tách bạch Dense vs. Sparse (Dense theoretical storage `float64` không cấp phát mảng lớn, CSR array storage, thời gian `matvec` CSR vs NumPy Dense trên ma trận nhỏ, Process RSS khi OS hỗ trợ), kết quả số thực tế, và kiểm chứng độc lập tối giản cho ma trận nhỏ (`MATCH`/`MISMATCH` + `max_abs_diff`; `N/A — Matrix too large` khi $m \cdot n > 40{,}000$; không import `tests/reference_dense.py`).
+- [x] Chuyển trạng thái đúng `docs/INTEGRATION_CONTRACT.md` (`transpose` không ghi đè `input_matrix`, phép toán lỗi/nạp file lỗi/tệp quá lớn không phá state hợp lệ, không lộ kết quả cũ).
+- [ ] Kiểm tra hiển thị trực tiếp trên desktop macOS (`1024×700` và `1280×800`, xác nhận độ tương phản nút `ttk.Button` `clam`) — *chưa thể xác minh trong môi trường headless*.
 
 ### Performance & Benchmarks
-- [ ] Benchmark chạy tái lập được cho cả phân bố **uniform** và **power-law**.
-- [ ] Có kết quả đo thực tế tại các mốc **10k, 100k và 1M NNZ**.
-- [ ] Báo cáo đủ thời gian (**conversion time**, **matvec time**) và tách bạch rõ 4 chỉ số bộ nhớ: **Dense theoretical storage**, **CSR array storage**, **actual peak process RSS** (chỉ số chính, không đánh đồng với `tracemalloc`), và **memory per nonzero**.
-- [ ] Có ít nhất **1 workload chứng minh Dense ưu thế hơn Sparse** kèm số liệu thực tế.
+- [x] Benchmark chạy tái lập được cho cả phân bố **uniform** và **power-law**.
+- [x] Có kết quả đo thực tế (macOS) tại các mốc **10k, 100k và 1M NNZ** (`reports/benchmark_results.csv`, `reports/benchmark_report.md`).
+- [x] Báo cáo đủ thời gian (**conversion time**, **matvec time**) và tách bạch rõ 4 chỉ số bộ nhớ: **Dense theoretical storage**, **CSR array storage**, **actual peak process RSS** và **memory per nonzero**.
+- [x] Có workload chứng minh Dense ưu thế hơn Sparse (`dense_preferred`, mật độ 60%) kèm số liệu thực tế và phân tích Python loop vs NumPy C/BLAS.
 
 ### Documentation & Presentation
-- [ ] `README.md`, `src/gui/README.md`, `reports/algo_analysis.md` phản ánh đúng sản phẩm cuối.
-- [ ] Demo chuẩn `2×3` (`Ax = [18, 38]`) và luồng demo quy mô lớn tái lập được ổn định.
-- [ ] Các lỗi còn tồn tại và mục hoãn được ghi nhận trung thực.
-- [ ] Cả 5 thành viên (TV1–TV5) đều giải thích được rõ ràng phần implementation của mình.
+- [x] `README.md`, `src/gui/README.md`, `reports/algo_analysis.md`, `MATRIX_CONVENTIONS.md`, `docs/INTEGRATION_CONTRACT.md`, `demo_cases/DEMO_GUIDE.md` đã đồng bộ với mã nguồn hiện hành.
+- [x] Demo chuẩn `2×3` (`Ax = [18, 38]`) và luồng demo quy mô lớn tái lập được ổn định.
+- [x] Các giới hạn còn tồn tại (hiển thị desktop macOS chưa xác minh trực tiếp, provenance Linux vs macOS, báo cáo tổng hợp ~20 trang) được ghi nhận trung thực.
+- [ ] Hoàn thiện báo cáo kỹ thuật tổng hợp ~20 trang (8 chương), merge `final-rc` → `main` sau nghiệm thu TV5, và tổng duyệt thuyết trình cả 5 thành viên (TV1–TV5).

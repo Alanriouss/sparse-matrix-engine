@@ -11,16 +11,21 @@ from src.core import CSRMatrix
 from src.gui import theme
 from src.gui.app import (
     DEMO_DIR,
+    REF_MAX_CELLS,
     SparseMatrixApp,
+    benchmark_matvec_dense_vs_csr,
     compute_matrix_metrics,
     discover_demo_scenarios,
     format_array_preview,
     format_bytes,
+    format_bytes_short,
     format_density,
+    get_peak_rss_bytes,
     load_csr_from_coo_text,
     load_csr_from_csv,
     parse_int_param,
     parse_vector_text,
+    verify_operation_against_reference,
 )
 from src.gui.state import MatrixState
 from tests.test_gui_csr_inspector import _make_headless_app
@@ -206,3 +211,101 @@ def test_gui_matvec_invalid_dimension_recovers_cleanly():
     app._run_operation()
     assert np.allclose(app.matrix_state.operation_result, [6.0, 14.0])
     assert app.result_container.last["bg"] == theme.SUCCESS_SOFT
+
+
+# ---------- A1: Independent Reference Verification Tests ----------
+
+
+def test_reference_verification_small_matrix_match_all_ops():
+    m = CSRMatrix.from_coo(2, 3, [(0, 1, 3.0), (1, 0, 2.0), (1, 2, 4.0)])
+
+    v_get = verify_operation_against_reference(m, "get", m.get(1, 2), i=1, j=2)
+    assert v_get["status"] == "MATCH"
+    assert v_get["max_abs_diff"] == 0.0
+
+    v_rs = verify_operation_against_reference(m, "row_sum", m.row_sum(1), i=1)
+    assert v_rs["status"] == "MATCH"
+    assert v_rs["max_abs_diff"] == 0.0
+
+    x = [5.0, 6.0, 7.0]
+    y = m.matvec(x)
+    v_mv = verify_operation_against_reference(m, "matvec", y, x=x)
+    assert v_mv["status"] == "MATCH"
+    assert v_mv["max_abs_diff"] == pytest.approx(0.0)
+
+    v_tr = verify_operation_against_reference(m, "transpose", m.transpose())
+    assert v_tr["status"] == "MATCH"
+    assert v_tr["max_abs_diff"] == 0.0
+
+
+def test_reference_verification_detects_mismatch():
+    m = CSRMatrix.from_coo(2, 3, [(0, 1, 3.0), (1, 0, 2.0), (1, 2, 4.0)])
+    bad_y = np.array([18.0, 39.0], dtype=np.float64)  # true is [18.0, 38.0]
+
+    ver = verify_operation_against_reference(m, "matvec", bad_y, x=[5.0, 6.0, 7.0])
+    assert ver["status"] == "MISMATCH"
+    assert ver["max_abs_diff"] == pytest.approx(1.0)
+
+
+def test_reference_verification_max_size_boundary_and_large_na():
+    # Exact boundary: 200 x 200 = 40,000 == REF_MAX_CELLS -> allowed
+    m_bound = CSRMatrix.from_coo(200, 200, [(0, 0, 2.0), (199, 199, 3.0)])
+    assert m_bound.n_rows * m_bound.n_cols == REF_MAX_CELLS
+    x_bound = np.ones(200, dtype=np.float64)
+    ver_bound = verify_operation_against_reference(
+        m_bound, "matvec", m_bound.matvec(x_bound), x=x_bound
+    )
+    assert ver_bound["status"] == "MATCH"
+
+    # Above boundary: 201 x 200 = 40,200 > REF_MAX_CELLS -> N/A without densifying
+    m_large = CSRMatrix.from_coo(201, 200, [(0, 0, 2.0)])
+    ver_large = verify_operation_against_reference(
+        m_large, "matvec", m_large.matvec(x_bound), x=x_bound
+    )
+    assert ver_large["status"] == "N/A"
+    assert "Matrix too large" in ver_large["reason"]
+    assert ver_large["max_abs_diff"] is None
+
+
+def test_reference_verification_unsupported_and_invalid_inputs():
+    m = CSRMatrix.from_coo(2, 3, [(0, 1, 3.0)])
+
+    # Unsupported operation must never return MATCH
+    ver_unsup = verify_operation_against_reference(m, "matmul", None)
+    assert ver_unsup["status"] == "UNSUPPORTED"
+    assert ver_unsup["status"] != "MATCH"
+
+    # Invalid vector length raises ValueError
+    with pytest.raises(ValueError):
+        verify_operation_against_reference(m, "matvec", np.array([1.0, 2.0]), x=[1.0, 2.0])
+
+
+def test_dense_vs_csr_matvec_benchmark_small_and_large():
+    m_small = CSRMatrix.from_coo(2, 3, [(0, 1, 3.0), (1, 0, 2.0), (1, 2, 4.0)])
+    res = benchmark_matvec_dense_vs_csr(m_small, [5.0, 6.0, 7.0], repeat=3)
+    assert res["available"] is True
+    assert res["status"] == "MATCH"
+    assert res["dense_allocated"] is True
+    assert res["dense_bytes"] == 48
+    assert res["csr_bytes"] == 72
+    assert res["csr_median_s"] >= 0.0
+    assert res["dense_median_s"] >= 0.0
+
+    # Large matrix must NOT allocate Dense
+    m_large = CSRMatrix.from_coo(100_000, 100_000, [(0, 5, 2.5)])
+    res_large = benchmark_matvec_dense_vs_csr(m_large, np.ones(100_000))
+    assert res_large["available"] is False
+    assert res_large["status"] == "N/A"
+    assert res_large["dense_allocated"] is False
+    assert res_large["dense_bytes"] == 8 * 100_000 * 100_000
+
+
+def test_format_bytes_short_and_peak_rss():
+    assert format_bytes_short(72) == "72 B"
+    assert format_bytes_short(-20_408) == "-19.9 KiB"
+    assert format_bytes_short(80_000_000_000) == "74.5 GiB"
+    assert format_bytes_short(2 * (1024 ** 4)) == "2.0 TiB"
+    assert format_bytes_short(3 * (1024 ** 5)) == "3.0 PiB"
+
+    peak = get_peak_rss_bytes()
+    assert peak is None or (isinstance(peak, int) and peak > 0)
