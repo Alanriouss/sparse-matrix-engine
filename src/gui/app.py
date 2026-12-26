@@ -713,14 +713,26 @@ def parse_int_param(text: str, field_name: str) -> int:
 
 
 def parse_vector_text(text: str) -> list[float]:
-    """Parse a comma/space/semicolon-separated 1D float vector; reject empty or non-finite."""
+    """Parse a comma/space/semicolon-separated 1D float vector; reject empty, underscores, or non-finite."""
     normalized = text.replace(",", " ").replace(";", " ")
     parts = normalized.split()
     if not parts:
         raise ValueError("Vui lòng nhập vector x.")
-    vector = [float(token) for token in parts]
-    if not all(math.isfinite(val) for val in vector):
-        raise ValueError("Các phần tử của vector x phải là số thực hữu hạn.")
+    vector: list[float] = []
+    for token in parts:
+        if "_" in token:
+            raise ValueError(
+                f"Các phần tử của vector x phải là số thực hợp lệ, nhận được {token!r}."
+            )
+        try:
+            val = float(token)
+        except ValueError:
+            raise ValueError(
+                f"Các phần tử của vector x phải là số thực hợp lệ, nhận được {token!r}."
+            ) from None
+        if not math.isfinite(val):
+            raise ValueError("Các phần tử của vector x phải là số thực hữu hạn.")
+        vector.append(val)
     return vector
 
 

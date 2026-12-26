@@ -69,6 +69,10 @@ def test_parse_int_param_and_vector_text():
         parse_vector_text("1, nan, 3")
     with pytest.raises(ValueError):
         parse_vector_text("1, inf")
+    with pytest.raises(ValueError):
+        parse_vector_text("1, 1_0, 3")
+    with pytest.raises(ValueError):
+        parse_vector_text("1_0.5")
 
 
 def test_load_csr_from_coo_text_pipeline():
