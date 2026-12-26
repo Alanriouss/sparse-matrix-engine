@@ -25,7 +25,7 @@ Tài liệu này đi kèm 5 tệp dữ liệu chuẩn trong thư mục `demo_cas
 
 1. **Giới thiệu ma trận cơ bản (`01_basic_2x3.csv`):** Nạp file, giới thiệu kích thước `2 × 3`, `NNZ = 3`, `Density = 50%` và Nonzero Map.
 2. **Giải thích cấu trúc CSR:** Chỉ đồng thời Nonzero Map và 3 mảng `row_ptr = [0, 1, 3]`, `col_idx = [1, 0, 2]`, `values = [3, 2, 4]`.
-3. **Demo các phép toán trực tiếp trên CSR:** Chạy `get(1, 2)`, `get(0, 0)`, `row_sum(1)` và `matvec([3, 6, 8])`.
+3. **Demo các phép toán trực tiếp trên CSR:** Chạy `get(1, 2)`, `get(0, 0)`, `row_sum(1)` và `matvec([5, 6, 7])`.
 4. **Demo `transpose()` không ghi đè ma trận gốc:** Chạy `transpose()` để thấy `Aᵀ` (`3 × 2`, `col_idx = [1, 0, 1]`), sau đó chạy lại `get(1, 2)` hoặc `Reset` để chứng minh `input_matrix` (`A`) vẫn giữ nguyên `2 × 3`.
 5. **So sánh Dense vs CSR (`02_dense_like_50x50.csv`):** Trình bày công thức ngưỡng mật độ chuyển giao $d_{\text{threshold}}$ và chứng minh trung thực rằng với ma trận dày (`100%`), CSR tốn `40,408 B` so với `20,000 B` của Dense (`2.02×`).
 6. **Chứng minh ưu thế CSR trên ma trận lớn thưa (`03_large_sparse_100k_1200.csv`):** Nạp `100,000 × 100,000` (`1,200 NNZ`): Dense cần **80,000,000,000 bytes (80 GB thập phân, xấp xỉ 74.5 GiB)**, CSR chỉ cần **819,208 B (~819.2 KB)** (nhỏ hơn ~97,655×) và vẫn chạy `get`/`row_sum` tức thì mà không gọi `to_dense()`.
@@ -91,13 +91,13 @@ Ký hiệu: $m = n_{\text{rows}}$, $n = n_{\text{cols}}$, $\text{nnz} = \text{le
 5. **Suggested operations [Đề xuất trình bày]:**
    - `get(1, 2)` và `get(0, 0)`
    - `row_sum(1)`
-   - `matvec` với `x = 3, 6, 8`
+   - `matvec` với `x = 5, 6, 7`
    - `transpose()` → sau đó bấm `Reset` (hoặc chạy tiếp `get(1, 2)`)
 6. **Expected results [Đã kiểm chứng]:**
    - `A` CSR: `row_ptr = [0, 1, 3]`, `col_idx = [1, 0, 2]`, `values = [3, 2, 4]`
    - `get(1, 2) = 4`, `get(0, 0) = 0`
    - `row_sum(1) = 6`
-   - `matvec([3, 6, 8]) = [18, 38]`
+   - `matvec([5, 6, 7]) = [18, 38]`
    - `transpose()` → `Aᵀ` (`3 × 2`, `NNZ = 3`): `row_ptr = [0, 1, 2, 3]`, `col_idx = [1, 0, 1]`, `values = [2, 3, 4]`
    - Nonzero Map (`src/gui/heatmap.py`): `Complete` (`plotted_points = 3 / 3`).
 7. **Điều cần nhấn mạnh khi thuyết trình:**
