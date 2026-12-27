@@ -14,6 +14,7 @@
 
 ```python
 from src.io.reader import read_coo
+from src.io.csr_store import load_csr, save_csr
 from src.core import CSRMatrix
 ```
 
@@ -23,11 +24,15 @@ from src.core import CSRMatrix
 
 ```text
 CSV file (.csv)
-  -> read_coo(path)                          [src/io/reader.py]
-  -> COOData(n_rows, n_cols, entries)        [raw COO, giữ nguyên thứ tự/trùng/0]
+  -> read_coo(path)                               [src/io/reader.py]
+  -> COOData(n_rows, n_cols, entries)             [raw COO, giữ nguyên thứ tự/trùng/0]
   -> CSRMatrix.from_coo(n_rows, n_cols, entries)  [src/core/csr.py -> conversion.py]
   -> CSRMatrix (7 invariants, read-only arrays)
   -> CSR Operations: get() / row_sum() / matvec() / transpose()
+
+CSR NPZ file (.npz) — On-disk Persistence
+  -> save_csr(path, matrix)                       [src/io/csr_store.py, atomic write]
+  -> load_csr(path) -> CSRMatrix                  [đọc trực tiếp 3 mảng + metadata, không qua COO/Dense]
 ```
 
 ### Cấu trúc `COOData` (`src/io/reader.py`)
@@ -62,7 +67,7 @@ Các thuộc tính và phương thức công khai đã được kiểm chứng t
 | `col_idx` | `np.ndarray` (`int64`, 1D, shape `(nnz,)`) | Chỉ số cột tăng nghiêm ngặt trong mỗi hàng. **Read-only** (`flags.writeable == False`). | Gán trực tiếp `A.col_idx[...] = ...` raise `ValueError`. |
 | `values` | `np.ndarray` (`float64`, 1D, shape `(nnz,)`) | Giá trị hữu hạn khác `0` tương ứng. **Read-only** (`flags.writeable == False`). | Gán trực tiếp `A.values[...] = ...` raise `ValueError`. |
 | `get(i, j)` | `(i, j) -> float` | Trả về `float` tại `(i, j)` bằng binary search $O(\log k_i)$, hoặc `0.0` nếu không lưu. | `IndexError` nếu `i` hoặc `j` âm, vượt biên, `bool`, hoặc không phải số nguyên (kể cả `1.0`). |
-| `row_sum(i)` | `(i) -> float` | Trả về tổng `float` các phần tử hàng `i` trong $O(k_i)$; hàng rỗng trả `0.0`. | `IndexError` nếu `i` âm, vượt biên, `bool`, hoặc không phải số nguyên (kể cả `1.0`). |
+| `row_sum(i)` | `(i) -> float` | Trả về tổng `float` các phần tử hàng `i` trong $O(k_i)$; hàng rỗng trả `0.0`. | `IndexError` nếu `i` âm, vượt biên, `bool`, hoặc không phải số nguyên (kể cả `1.0`); `ValueError` nếu tổng hàng tràn `float64` (`overflow`). |
 | `matvec(x)` | `(x) -> np.ndarray` (`float64`, 1D, shape `(n_rows,)`) | Tính $y = A x$ trực tiếp trên CSR (validate vector qua `check_vector_1d`, không sửa `x` gốc). | `ValueError` nếu `x` không phải 1D, sai độ dài `!= n_cols`, chứa `bool`/phi số/`NaN`/`±inf`, hoặc tràn số (`overflow`). |
 | `transpose()` | `() -> CSRMatrix` | Trả về đối tượng `CSRMatrix` **mới** có `shape == (n_cols, n_rows)` và `nnz == self.nnz`, không sửa `self`. | — |
 
@@ -159,11 +164,9 @@ Các đại lượng hiển thị:
    ```
    *(Phải ghi rõ là **CSR array storage / payload bytes**, tuyệt đối **không** gắn nhãn là tổng RAM của tiến trình Python.)*
 5. **Actual operation results:** Kết quả thực tế trả về từ `CSRMatrix.get/row_sum/matvec/transpose`.
-6. **Phạm vi kiểm chứng (Verification Scope — Week 2):**
+6. **Phạm vi kiểm chứng (Verification Scope):**
    - **TV2** sở hữu kiểm chứng tự động bằng `DenseReference` trong `tests/`.
-   - **Không yêu cầu** xây dựng Verification UI trong production GUI ở Week 2.
-   - **TV1** không xây dựng hệ thống kiểm chứng riêng trên GUI và **không** import `tests/reference_dense.py`.
-   - GUI chỉ hiển thị kết quả tính toán thực tế từ `CSRMatrix`, **không** tự gắn nhãn rằng kết quả đã được kiểm chứng độc lập (`Verified`).
+   - **GUI (`src/gui/app.py`)** cung cấp kiểm chứng đối chiếu độc lập tối giản **chỉ cho ma trận nhỏ** ($m \cdot n \le 40{,}000$, với `rtol=1e-9, atol=1e-12`, hiển thị `MATCH` / `MISMATCH` + `max_abs_diff`, không import `tests/reference_dense.py` và không thay thế kết quả CSR); với ma trận lớn ($m \cdot n > 40{,}000$) hiển thị rõ `N/A — Matrix too large` và tuyệt đối không densify.
 
 ---
 
@@ -179,7 +182,10 @@ Các đại lượng hiển thị:
 | Tọa độ nguyên trong CSV âm hoặc `>= n_rows` / `>= n_cols` | `IndexError` | Kèm số dòng vật lý `Line N:` trong `src/io/reader.py#L98-L105` |
 | Lỗi dữ liệu khi tạo `CSRMatrix.from_coo()` (dimension `< 1`, `bool`, tràn tổng duplicate thành `inf`, vi phạm 7 invariants) | `ValueError` | `src/core/conversion.py`, `src/core/csr.py` |
 | Tọa độ nguyên vượt biên khi gọi `CSRMatrix.from_coo()` hoặc chỉ số sai trong `get()` / `row_sum()` | `IndexError` | `src/core/conversion.py`, `src/core/_validation.py::check_index` |
-| Vector `x` của `matvec()` sai độ dài/chiều, chứa `bool`/`NaN`/`±inf`, hoặc phép nhân/cộng bị overflow | `ValueError` | `src/core/_validation.py::check_vector_1d`, `src/core/csr.py#L114-L115` |
+| `row_sum()` tràn số học `float64` (`inf`/`-inf`/`NaN`) | `ValueError` | `src/core/csr.py#L99-L100` (`row_sum overflow at row i`) |
+| Vector `x` của `matvec()` sai độ dài/chiều, chứa `bool`/`NaN`/`±inf`, hoặc phép nhân/cộng bị overflow | `ValueError` | `src/core/_validation.py::check_vector_1d`, `src/core/csr.py#L118-L119` |
+| Nạp tệp `.npz` hỏng, thiếu khóa, sai `format_version`/dtype, lệch `nnz`, vi phạm 7 invariants hoặc chứa pickle (`allow_pickle=False`) | `ValueError` | `src/io/csr_store.py::load_csr` |
+| Tệp CSV hoặc nội dung giải nén `.npz` vượt ngân sách RAM trên GUI, hoặc phát sinh `MemoryError` / `OverflowError` | `ValueError` / `MemoryError` / `OverflowError` | `src/gui/app.py` (hiển thị banner lỗi nội tuyến và giữ nguyên `MatrixState`) |
 | Người dùng nhập sai định dạng ô tham số trên GUI (ô trống, chữ thay vì số) | `ValueError` | Tầng parse tham số của GUI trước khi gọi Core |
 
 ### Quy tắc xử lý lỗi trên GUI
@@ -206,8 +212,8 @@ Các đại lượng hiển thị:
 - Import công khai (`read_coo`, `CSRMatrix`), chữ ký phương thức, kiểu trả về, phân biệt quy tắc index và quy ước ngoại lệ (`OSError`, `UnicodeDecodeError` / `ValueError`, `IndexError`) theo mục 1–3 & 7.
 - Quy tắc trạng thái GUI (`input_matrix = None` khi khởi tạo trừ khi có mẫu được duyệt qua IO→CSR, chuyển trạng thái 5 bước khi nạp thành công, xóa kết quả cũ khi chạy phép toán mới & không giữ kết quả cũ nếu phép toán lỗi, `transpose()` không ghi đè `input_matrix`, Reset giữ `input_matrix`, load lỗi giữ nguyên trạng thái trước đó).
 - Nonzero Map đọc trực tiếp từ `row_ptr`, `col_idx`, `values` (không densify), hiển thị `input_matrix` cho load/`get`/`row_sum`/`matvec`/`Reset` và `operation_result` gắn nhãn $A^T$ cho `transpose`; khi vẽ giới hạn phải báo rõ tổng `nnz`, số điểm đang vẽ và trạng thái `Complete` / `Partial` / `Disabled` mà không chặn phép toán CSR.
-- *Visible Evidence* luôn đồng bộ với đúng ma trận đang hiển thị trên *Nonzero Map*; CSR storage bytes tính bằng tổng `.nbytes` của 3 mảng (không gọi là process RAM); không yêu cầu Verification UI trên GUI, không import `tests/reference_dense.py` và không tự gắn nhãn `Verified`.
-- Hộp thoại chọn file chỉ lọc `.csv` (khớp `src/io/reader.py`).
+- *Visible Evidence* luôn đồng bộ với đúng ma trận đang hiển thị trên *Nonzero Map*; CSR storage bytes tính bằng tổng `.nbytes` của 3 mảng (tách biệt với Process RSS); kiểm chứng đối chiếu tối giản trên GUI chỉ chạy với $m \cdot n \le 40{,}000$ và không import `tests/reference_dense.py`.
+- Hộp thoại chọn tệp hỗ trợ **`.csv`** (qua `read_coo()` → `CSRMatrix.from_coo()`) và **`.npz`** (trực tiếp qua `load_csr()` / `save_csr()` trong `src/io/csr_store.py`).
 
 ### Quyết định thiết kế GUI linh hoạt (Flexible Design Decisions — TV1 có thể đề xuất/chọn phương án đơn giản nhất)
 - Bố cục chi tiết, màu sắc, font chữ, kích thước cửa sổ của 3 khu vực (*Controls / Inputs*, *Live Workspace / Visual Trace*, *Visible Evidence*).
@@ -217,6 +223,7 @@ Các đại lượng hiển thị:
 
 ---
 
-## 10. Ghi chú Backlog / Deferred (Chưa triển khai trong bước này)
+## 10. Trạng thái Backlog đã giải quyết
 
-- **`row_sum()` arithmetic overflow (ghi nhận kỹ thuật cho TV4 đánh giá):** Hiện `CSRMatrix.row_sum()` (`src/core/csr.py#L91-L97`) cộng trực tiếp `total += self.values[k]` mà chưa kiểm tra `math.isfinite(total)` như `matvec()` (`src/core/csr.py#L114-L115`). Nếu tổng một hàng tràn `float64`, `row_sum()` hiện có thể trả về `inf` / `-inf` thay vì raise `ValueError`. Ghi nhận để TV4 đánh giá và xử lý ở một thay đổi riêng nếu nhóm thống nhất; **không** sửa Core trong contract này.
+- **`row_sum()` arithmetic overflow — ĐÃ GIẢI QUYẾT:** `CSRMatrix.row_sum()` (`src/core/csr.py#L99-L100`) đã kiểm tra `math.isfinite(total)` và raise `ValueError(f"row_sum overflow at row {i}")` tương tự `matvec()`, được kiểm chứng trong `tests/test_csr_matrix.py::test_row_sum_rejects_arithmetic_overflow`.
+- **CSR On-Disk Persistence (`.npz`) — ĐÃ TÍCH HỢP:** `src/io/csr_store.py` (`save_csr`, `load_csr`) đã được tích hợp trực tiếp vào `src/gui/app.py` và kiểm thử đầy đủ trong `tests/test_csr_store.py` cùng `tests/test_gui_csr_io.py`.

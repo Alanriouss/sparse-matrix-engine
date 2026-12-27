@@ -246,7 +246,9 @@ Với ma trận $A$ có shape $(m, n)$:
 | COO entry sai cấu trúc hoặc không đủ $3$ trường | `ValueError` |
 | COO index không biểu diễn số nguyên hợp lệ | `ValueError` |
 | Value không phải số hữu hạn (`NaN`, `Inf`, `-Inf`) | `ValueError` |
-| Tổng duplicate overflow thành giá trị không hữu hạn | `ValueError` |
+| Tổng duplicate overflow thành giá trị không hữu hạn trong `from_coo()` | `ValueError` |
+| Tổng hàng tràn `float64` (`inf` / `-inf` / `NaN`) trong `row_sum()` | `ValueError` |
+| Tích hoặc tổng tích lũy tràn `float64` trong `matvec()` | `ValueError` |
 | CSR arrays vi phạm invariants | `ValueError` |
 | Vector length không bằng `n_cols` trong `matvec()` | `ValueError` |
 | COO coordinate nằm ngoài dimensions | `IndexError` |
